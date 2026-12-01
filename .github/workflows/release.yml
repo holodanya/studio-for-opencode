@@ -88,4 +88,9 @@ jobs:
           case "$TAG" in
             *beta*) PRE="--prerelease" ;;
           esac
-          gh release create "$TAG" "$ZIP" "$SHA" --title "$TAG" --notes "Studio for OpenCode portable build for $TAG" $PRE
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — uploading assets with --clobber"
+            gh release upload "$TAG" "$ZIP" "$SHA" --clobber
+          else
+            gh release create "$TAG" "$ZIP" "$SHA" --title "$TAG" --notes "Studio for OpenCode portable build for $TAG" $PRE
+          fi

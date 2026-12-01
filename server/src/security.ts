@@ -8,12 +8,34 @@ import {
 
 export { isProtectedPath, isProtectedProjectName, isSecretPath };
 
-function safeRealpath(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
+function canonicalPath(input: string): string {
+  // Resolve relative inputs against cwd first, then realpath the deepest
+  // existing ancestor (via realpathSync.native → realpathSync, expanding
+  // Windows 8.3 short names) and re-append the still-missing tail segments.
+  const resolved = path.resolve(input);
+  const realpath = (fs.realpathSync as any).native ?? fs.realpathSync;
+  let current = resolved;
+  // Collect the trailing segments that cannot be resolved because they do not exist yet.
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = realpath(current);
+      return tail.length === 0 ? real : path.join(real, ...tail);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current || tail.length >= 64) {
+        // Reached the filesystem root (or an absurd path): nothing left to resolve.
+        return tail.length === 0 ? current : path.join(current, ...tail);
+      }
+      tail.unshift(path.basename(current));
+      current = parent;
+    }
   }
+}
+
+function normalizeForCompare(p: string): string {
+  const normalized = p.replace(/\\/g, "/");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 /**
@@ -28,25 +50,24 @@ export function resolveSafeFilePath(
     return { ok: false, error: "Empty path" };
   }
   const resolved = path.resolve(candidatePath);
+  const canon = canonicalPath(resolved);
   if (isProtectedPath(resolved)) {
     return { ok: false, error: "Access to protected project is forbidden" };
   }
   if (isSecretPath(resolved)) {
     return { ok: false, error: "Access to secret or credential file is forbidden" };
   }
+  if (isProtectedPath(canon)) {
+    return { ok: false, error: "Access to protected project is forbidden" };
+  }
+  if (isSecretPath(canon)) {
+    return { ok: false, error: "Access to secret or credential file is forbidden" };
+  }
 
-  const realCandidate = safeRealpath(resolved);
-  const normLex = resolved.replace(/\\/g, "/").toLowerCase();
-  const normReal = realCandidate.replace(/\\/g, "/").toLowerCase();
+  const candidate = normalizeForCompare(canon);
   const insideAllowed = allowedRoots.some((root) => {
-    const nrLex = path.resolve(root).replace(/\\/g, "/").toLowerCase().replace(/\/$/, "");
-    const nrReal = safeRealpath(root).replace(/\\/g, "/").toLowerCase().replace(/\/$/, "");
-    return (
-      normLex === nrLex ||
-      normLex.startsWith(nrLex + "/") ||
-      normReal === nrReal ||
-      normReal.startsWith(nrReal + "/")
-    );
+    const nr = normalizeForCompare(canonicalPath(root)).replace(/\/$/, "");
+    return candidate === nr || candidate.startsWith(nr + "/");
   });
 
   if (!insideAllowed) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +27,7 @@ import {
 } from "../dist/worktrees.js";
 import { BackgroundTaskManager } from "../dist/backgroundTasks.js";
 import { stripAnsiSequences } from "../dist/terminal.js";
+import { resolveSafeFilePath } from "../dist/security.js";
 import { server as harnessHooksPluginServer } from "../../plugins/harness-hooks.js";
 
 function makeFakeCfg(rootDir) {
@@ -289,6 +290,88 @@ test("git worktrees create, list, diff, merge, and remove cleanly", async () => 
     assert.equal(fs.existsSync(wt2.worktree.path), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function windowsShortName(dir) {
+  const out = execSync(`for %I in ("${dir}") do @echo %~sI`, {
+    encoding: "utf8",
+    shell: "cmd.exe",
+  }).trim();
+  if (!out || out.includes('"') || !path.isAbsolute(out)) {
+    return null;
+  }
+  return out;
+}
+
+test("security guard normalizes Windows 8.3 short names against long paths", (t) => {
+  if (process.platform !== "win32") {
+    t.skip("8.3 short names are a Windows-only concern");
+    return;
+  }
+
+  const longRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ocs-shortname-test-"));
+  try {
+    let shortRoot;
+    try {
+      shortRoot = windowsShortName(longRoot);
+    } catch {
+      shortRoot = null;
+    }
+
+    if (!shortRoot) {
+      t.skip("8.3 short names are unavailable on this volume");
+      return;
+    }
+
+    if (shortRoot.toLowerCase() === longRoot.toLowerCase()) {
+      t.skip("8.3 short names are disabled on this volume");
+      return;
+    }
+
+    const longCandidate = path.join(longRoot, "child", "file.txt");
+    fs.mkdirSync(path.dirname(longCandidate), { recursive: true });
+    fs.writeFileSync(longCandidate, "x", "utf8");
+    const shortCandidate = path.join(shortRoot, "child", "file.txt");
+
+    // (a) allowed root = short path, candidate = long path inside it
+    const a = resolveSafeFilePath(longCandidate, [shortRoot]);
+    assert.equal(
+      a.ok,
+      true,
+      `short root + long candidate should be allowed: ${a.ok ? a.resolved : a.error}`
+    );
+
+    // (b) allowed root = long path, candidate = short path inside it
+    const b = resolveSafeFilePath(shortCandidate, [longRoot]);
+    assert.equal(
+      b.ok,
+      true,
+      `long root + short candidate should be allowed: ${b.ok ? b.resolved : b.error}`
+    );
+
+    // (c) non-existent candidate under a short root, allowed root = long path
+    const d = resolveSafeFilePath(path.join(shortRoot, "hello.ts"), [longRoot]);
+    assert.equal(
+      d.ok,
+      true,
+      `non-existent candidate under short root + long root should be allowed: ${d.ok ? d.resolved : d.error}`
+    );
+
+    // (d) non-existent candidate at depth >= 2 under a short root, allowed root = long path
+    const e = resolveSafeFilePath(path.join(shortRoot, "a", "b", "new-file.ts"), [longRoot]);
+    assert.equal(
+      e.ok,
+      true,
+      `non-existent deep candidate under short root + long root should be allowed: ${e.ok ? e.resolved : e.error}`
+    );
+
+    // A sibling whose name merely shares the root prefix must still be rejected.
+    const sibling = path.join(`${longRoot}-sibling`, "file.txt");
+    const c = resolveSafeFilePath(sibling, [longRoot]);
+    assert.equal(c.ok, false, "sibling directory must not be treated as inside the root");
+  } finally {
+    fs.rmSync(longRoot, { recursive: true, force: true });
   }
 });
 
