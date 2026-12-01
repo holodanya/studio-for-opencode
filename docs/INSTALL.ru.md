@@ -8,11 +8,11 @@
 
 1. Открой страницу
    [Releases](https://github.com/holodanya/studio-for-opencode/releases).
-2. Найди последний релиз (`0.1.0-beta.1`) и разверни **Assets**.
+2. Найди последний релиз (`0.1.0-beta.2`) и разверни **Assets**.
 3. Скачай ZIP-архив:
-   `Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip`
+   `Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip`
 4. Скачай рядом файл контрольной суммы:
-   `Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip.sha256`
+   `Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip.sha256`
 
 > Скачивай **ZIP из GitHub Releases**, а не зелёную кнопку "Code" — кнопка
 > "Code" даёт только исходный код, а не готовое приложение.
@@ -25,7 +25,7 @@
 2. Перейди в папку «Загрузки» и выполни:
 
    ```powershell
-   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip -Algorithm SHA256
    ```
 
 3. Открой файл `.sha256` в Блокноте и сравни значение.

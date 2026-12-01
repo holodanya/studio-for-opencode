@@ -1,6 +1,6 @@
 # Studio for OpenCode
 
-> **⚠️ BETA / WORK IN PROGRESS.** Version `0.1.0-beta.1` (2026-12-01) is an early,
+> **⚠️ BETA / WORK IN PROGRESS.** Version `0.1.0-beta.2` (2026-12-01) is an early,
 > incomplete beta. Expect rough edges, missing features, and occasional
 > instability. Do not rely on it for critical work without regular backups.
 
@@ -54,13 +54,13 @@ data in a single folder that you can back up, move, or delete at any time.
 1. Go to the
    [Releases](https://github.com/holodanya/studio-for-opencode/releases)
    page and download the **ZIP** asset:
-   `Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip`
+   `Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip`
    (not the green "Code" button).
 2. Download the matching `.sha256` file.
 3. Verify the download (PowerShell):
 
    ```powershell
-   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip -Algorithm SHA256
    ```
 
    Compare the output to the hash in the `.sha256` file. If it doesn't match,

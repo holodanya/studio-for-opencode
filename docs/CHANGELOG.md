@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-beta.2] — 2026-12-01
+
+### Fixed
+
+- Workspace path guard now canonicalizes Windows 8.3 short paths (`C:\Users\RUNNER~1\…`)
+  before comparing against allowed roots, so `git worktree` operations no longer fail with
+  `Path is outside allowed workspace roots`.
+- Paths that do not exist yet are canonicalized from their deepest existing ancestor, so
+  newly created files and project folders are no longer rejected on runners with a short
+  `TEMP` path.
+- Protected-project / secret-file deny checks now also run on the canonicalized path, so an
+  8.3 alias or junction can no longer hide a protected segment.
+
+### Changed
+
+- Release workflow: creating a GitHub release is now idempotent — if the tag's release
+  already exists, assets are re-uploaded with `--clobber` instead of failing.
+- CI: the gitleaks secret scan runs on a Linux runner (the Windows asset for the pinned
+  gitleaks version is only published as `.zip`, which the upstream action cannot download).
+- Added a regression test covering 8.3 short paths in both directions.
+
 ## [0.1.0-beta.1] — 2026-12-01
 
 First public beta of **Studio for OpenCode**.
@@ -51,4 +72,5 @@ First public beta of **Studio for OpenCode**.
 - Studio and engine bind to `127.0.0.1` only.
 - No telemetry; prompts are sent only to the provider the user configures.
 
+[0.1.0-beta.2]: https://github.com/holodanya/studio-for-opencode/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/holodanya/studio-for-opencode/releases/tag/v0.1.0-beta.1

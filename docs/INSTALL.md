@@ -9,11 +9,11 @@ nothing is written to the registry.
 1. Open the
    [Releases](https://github.com/holodanya/studio-for-opencode/releases)
    page.
-2. Find the latest release (`0.1.0-beta.1`) and expand **Assets**.
+2. Find the latest release (`0.1.0-beta.2`) and expand **Assets**.
 3. Download the ZIP asset:
-   `Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip`
+   `Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip`
 4. Download the checksum file next to it:
-   `Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip.sha256`
+   `Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip.sha256`
 
 > Download the **ZIP from GitHub Releases**, not the green "Code" button — the
 > "Code" button only downloads the source code, not the ready-to-run app.
@@ -26,7 +26,7 @@ Verifying the hash confirms the file was not corrupted or tampered with.
 2. Move to your Downloads folder and run:
 
    ```powershell
-   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.1-win-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip -Algorithm SHA256
    ```
 
 3. Open the `.sha256` file in Notepad and compare the value.
