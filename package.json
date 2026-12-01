@@ -1,0 +1,36 @@
+{
+  "name": "studio-for-opencode",
+  "version": "0.1.0-beta.1",
+  "private": true,
+  "license": "MIT",
+  "author": "Studio for OpenCode contributors",
+  "description": "Unofficial portable desktop studio for OpenCode",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/holodanya/studio-for-opencode.git"
+  },
+  "homepage": "https://github.com/holodanya/studio-for-opencode#readme",
+  "bugs": {
+    "url": "https://github.com/holodanya/studio-for-opencode/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix ui install && npm --prefix desktop install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:ui": "npm --prefix ui run dev",
+    "build:server": "npm --prefix server run build",
+    "build:ui": "npm --prefix ui run build",
+    "build:desktop": "npm --prefix desktop run build",
+    "pack:mac": "npm --prefix desktop run pack:mac",
+    "pack:win": "npm --prefix desktop run pack:win",
+    "build": "npm run build:server && npm run build:ui && npm run build:desktop",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix ui run typecheck && npm --prefix desktop run typecheck",
+    "test": "npm --prefix server test && npm --prefix ui test",
+    "start": "npm --prefix server start",
+    "fetch:engine": "powershell -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1",
+    "release:win": "powershell -ExecutionPolicy Bypass -File scripts/build-portable-win.ps1",
+    "verify": "npm run typecheck && npm run test"
+  }
+}

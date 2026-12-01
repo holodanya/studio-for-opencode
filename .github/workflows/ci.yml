@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            ui/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install server dependencies
+        shell: bash
+        run: npm ci
+        working-directory: server
+
+      - name: Install ui dependencies
+        shell: bash
+        run: npm ci
+        working-directory: ui
+
+      - name: Install desktop dependencies
+        shell: bash
+        run: npm ci
+        working-directory: desktop
+
+      - name: Typecheck
+        shell: bash
+        run: npm run typecheck
+
+      - name: Server tests
+        shell: bash
+        run: npm --prefix server test
+
+      - name: UI tests
+        shell: bash
+        run: npm --prefix ui test
+
+      - name: Build
+        shell: bash
+        run: npm run build
+
+      - name: Audit dependencies
+        shell: bash
+        run: |
+          npm --prefix server audit --omit=dev --audit-level=critical
+          npm --prefix ui audit --omit=dev --audit-level=critical
+          npm --prefix desktop audit --omit=dev --audit-level=critical
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

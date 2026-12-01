@@ -1,0 +1,21 @@
+{
+  "name": "studio-for-opencode-server",
+  "version": "0.1.0-beta.1",
+  "private": true,
+  "license": "MIT",
+  "author": "Studio for OpenCode contributors",
+  "description": "Studio for OpenCode gateway server",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "dev": "tsc -p tsconfig.json && node dist/index.js",
+    "pretest": "npm run build",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

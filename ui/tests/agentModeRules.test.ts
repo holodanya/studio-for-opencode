@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildSessionCreatePermissions,
+  getAgentPromptToolsOverride,
+} from "../src/lib/agentModeRules.ts";
+
+test("getAgentPromptToolsOverride does NOT inject tools:false on orchestrator (prevents OpenCode from leaking deny rules to child coder/tester subagents)", () => {
+  // CRITICAL: orchestrator relies on its own agent config permissions so spawned
+  // coder / nano-coder / tester / general subagents keep full edit & bash access!
+  assert.equal(getAgentPromptToolsOverride("orchestrator"), undefined);
+  assert.equal(getAgentPromptToolsOverride("build"), undefined);
+  assert.equal(getAgentPromptToolsOverride(undefined), undefined);
+
+  // Plan mode never spawns subagents (task: deny), so per-message disables are safe
+  const plan = getAgentPromptToolsOverride("plan");
+  assert.ok(plan);
+  assert.equal(plan.edit, false);
+  assert.equal(plan.bash, false);
+});
+
+test("buildSessionCreatePermissions omits session-level wildcard allow on full-access so agent deny rules are never clobbered", () => {
+  assert.equal(buildSessionCreatePermissions("full-access"), undefined);
+  assert.equal(buildSessionCreatePermissions(undefined), undefined);
+
+  const askRules = buildSessionCreatePermissions("ask");
+  assert.ok(Array.isArray(askRules));
+  assert.ok(askRules.some((r) => r.permission === "task" && r.action === "allow"));
+  assert.ok(askRules.some((r) => r.permission === "edit" && r.action === "ask"));
+  assert.ok(askRules.some((r) => r.permission === "bash" && r.action === "ask"));
+});

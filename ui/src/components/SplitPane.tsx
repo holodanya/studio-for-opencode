@@ -1,0 +1,1426 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ImagePlus, X } from "lucide-react";
+import { getOcApi, getStudioApi } from "../lib/api";
+import {
+  AUTO_COMPACT_CHANGED_EVENT,
+  AutoCompactByModelMap,
+  extractContextMetrics,
+  extractSessionRunSettings,
+  getModelKey,
+  hasActiveToolCall,
+  loadAutoCompactByModel,
+  normalizeAutoCompactSettings,
+  pickDefaultModel,
+  resolveActiveVariant,
+  resolveAutoCompactForModel,
+  resolveSupportedVariants,
+  sanitizeAutoCompactMap,
+  saveAutoCompactByModel,
+  shouldTriggerAutoCompact,
+  STORAGE_AUTO_COMPACT_BY_MODEL,
+} from "../lib/contextMetrics";
+import {
+  DragChatPayload,
+  getActiveDragPayload,
+  hasChatDragData,
+  PaneChatTab,
+  readDragPayload,
+  setActiveDragPayload,
+} from "../lib/paneTabs";
+import { hasExternalFileDrag } from "../lib/fileDrop";
+import { filterMessagesForSession, sharedMessageCache } from "../lib/messageCache";
+import {
+  abortAndWaitUntilIdle,
+  dequeuePrompt,
+  enqueuePrompt,
+  makeQueueKey,
+  PromptQueueMap,
+  removeQueuedPrompt,
+  shouldDispatchQueuedPrompt,
+  updateQueuedPrompt,
+} from "../lib/promptQueue";
+import { useSessionEvents } from "../hooks/useSessionEvents";
+import { applySubagentLiveEvent } from "../lib/subagentTelemetry";
+import {
+  loadWatchdogMode,
+  nextWatchdogMode,
+  saveWatchdogMode,
+  type WatchdogMode,
+} from "../lib/subagentWatchdog";
+import { buildCompactionResumeParts, type ContinuePromptPayload } from "../lib/abortedResume";
+import { formatShortcut } from "../lib/shortcuts";
+import {
+  buildAutoReviewRejectFeedback,
+  extractLatestUserGoal,
+  formatAutoReviewToast,
+  resolveAutoReviewOutcome,
+} from "../lib/autoReview";
+import {
+  AutoCompactSettings,
+  AutoReviewRejectMode,
+  AutoReviewUiState,
+  MachineTarget,
+  OcAgent,
+  OcMessageBundle,
+  OcPermissionRequest,
+  OcProviderCatalog,
+  OcQuestionRequest,
+  OcSession,
+  ProjectInfo,
+  SelectedModel,
+  SessionStatus,
+  SkillEntry,
+  SubagentLiveStats,
+  TrustMode,
+} from "../lib/types";
+import { ModelPicker } from "./ModelPicker";
+import { ContextReasoningPill } from "./ContextReasoningPill";
+import { TargetPicker } from "./TargetPicker";
+import { PaneTabBar } from "./PaneTabBar";
+import { ChatStream } from "./ChatStream";
+import { Composer, ComposerAttachment, ComposerHandle } from "./Composer";
+
+const STORAGE_SPLIT_MODEL = "ocs.splitModel";
+const STORAGE_SPLIT_EFFORT = "ocs.splitEffort";
+
+export interface SplitPaneTarget {
+  machine: MachineTarget;
+  directory: string;
+  sessionId: string | null;
+}
+
+interface SplitPaneProps {
+  target: SplitPaneTarget;
+  onChangeTarget: (next: SplitPaneTarget) => void;
+  tabs: PaneChatTab[];
+  activeTabId: string | null;
+  globalSessionStatuses: Record<string, SessionStatus>;
+  onSelectTab: (tabId: string) => void;
+  onNewTab: () => void;
+  onCloseTab: (tabId: string) => void;
+  onDropChat: (payload: DragChatPayload, insertIndex?: number) => void;
+  focused: boolean;
+  onFocus: () => void;
+  localMachineName: string;
+  localPlatform: string;
+  peerMachineName: string;
+  peerPlatform: string | null;
+  peerOnline: boolean;
+  onSelectPaneTarget: (
+    machine: MachineTarget,
+    directory: string,
+    label: string,
+    hasMessages: boolean
+  ) => void;
+  localProjects: ProjectInfo[];
+  peerProjects: ProjectInfo[];
+  localProjectsRoot: string;
+  peerProjectsRoot: string;
+  defaultModel: SelectedModel | null;
+  defaultAgent: string;
+  agents?: OcAgent[];
+  trustMode: TrustMode;
+  autoReviewRejectMode?: AutoReviewRejectMode;
+  mcpCount: number;
+  skills: SkillEntry[];
+  onSessionListChanged: (machine: MachineTarget, dir: string, session: OcSession) => void;
+  onOpenProviders: () => void;
+  onClose: () => void;
+  showToast: (msg: string) => void;
+  onOpenPromptLibrary?: (draftContent?: string) => void;
+  pendingInsertPrompt?: { id: number; text: string } | null;
+  searchOpen?: boolean;
+  onCloseSearch?: () => void;
+}
+
+export const SplitPane: React.FC<SplitPaneProps> = ({
+  target,
+  onChangeTarget,
+  tabs,
+  activeTabId,
+  globalSessionStatuses,
+  onSelectTab,
+  onNewTab,
+  onCloseTab,
+  onDropChat,
+  focused,
+  onFocus,
+  localMachineName,
+  localPlatform,
+  peerMachineName,
+  peerPlatform,
+  peerOnline,
+  onSelectPaneTarget,
+  localProjects,
+  peerProjects,
+  localProjectsRoot,
+  peerProjectsRoot,
+  defaultModel,
+  defaultAgent,
+  agents,
+  trustMode,
+  autoReviewRejectMode = "auto-reject",
+  mcpCount,
+  skills,
+  onSessionListChanged,
+  onOpenProviders,
+  onClose,
+  showToast,
+  onOpenPromptLibrary,
+  pendingInsertPrompt,
+  searchOpen = false,
+  onCloseSearch,
+}) => {
+  const { machine, directory, sessionId } = target;
+  const [catalog, setCatalog] = useState<OcProviderCatalog | null>(null);
+  const [subagentLiveById, setSubagentLiveById] = useState<Record<string, SubagentLiveStats>>({});
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_SPLIT_MODEL);
+      return raw ? (JSON.parse(raw) as SelectedModel) : defaultModel;
+    } catch {
+      return defaultModel;
+    }
+  });
+  const [reasoningEffort, setReasoningEffort] = useState<string>(
+    () => localStorage.getItem(STORAGE_SPLIT_EFFORT) || "auto"
+  );
+  const [localAutoCompactByModel, setLocalAutoCompactByModel] = useState<AutoCompactByModelMap>(
+    () => loadAutoCompactByModel()
+  );
+  const [sessionAutoCompactByModel, setSessionAutoCompactByModel] =
+    useState<AutoCompactByModelMap>({});
+  const [legacySessionAutoCompact, setLegacySessionAutoCompact] = useState<{
+    model?: SelectedModel | null;
+    autoCompact?: AutoCompactSettings;
+  } | null>(null);
+
+  useEffect(() => {
+    const syncLocalMap = () => setLocalAutoCompactByModel(loadAutoCompactByModel());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_AUTO_COMPACT_BY_MODEL) syncLocalMap();
+    };
+    window.addEventListener(AUTO_COMPACT_CHANGED_EVENT, syncLocalMap);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(AUTO_COMPACT_CHANGED_EVENT, syncLocalMap);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const autoCompact = useMemo(
+    () =>
+      resolveAutoCompactForModel({
+        model: selectedModel,
+        sessionByModel: sessionAutoCompactByModel,
+        localByModel: localAutoCompactByModel,
+        legacySessionAutoCompact: legacySessionAutoCompact?.autoCompact,
+        legacySessionModel: legacySessionAutoCompact?.model,
+      }),
+    [selectedModel, sessionAutoCompactByModel, localAutoCompactByModel, legacySessionAutoCompact]
+  );
+  const [sessionsByKey, setSessionsByKey] = useState<Record<string, OcSession[]>>({});
+  const [lastAbortedSessionId, setLastAbortedSessionId] = useState<string | null>(null);
+  const [watchdogMode, setWatchdogMode] = useState<WatchdogMode>(() => loadWatchdogMode());
+  const [sessionStatuses, setSessionStatuses] = useState<Record<string, SessionStatus>>({});
+  const [messages, setMessages] = useState<OcMessageBundle[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [permissions, setPermissions] = useState<OcPermissionRequest[]>([]);
+  const [permissionReviews, setPermissionReviews] = useState<Record<string, AutoReviewUiState>>({});
+  const reviewingPermIdsRef = useRef<Set<string>>(new Set());
+  const manuallyRepliedPermIdsRef = useRef<Set<string>>(new Set());
+  const messagesRef = useRef<OcMessageBundle[]>(messages);
+  messagesRef.current = messages;
+  const selectedModelRef = useRef<SelectedModel | null>(selectedModel);
+  selectedModelRef.current = selectedModel;
+  const trustModeRef = useRef<TrustMode>(trustMode);
+  trustModeRef.current = trustMode;
+  const [questions, setQuestions] = useState<OcQuestionRequest[]>([]);
+  const [projectFilesFlat, setProjectFilesFlat] = useState<string[]>([]);
+  const [composerText, setComposerText] = useState("");
+  const [paneFileDragOver, setPaneFileDragOver] = useState(false);
+  const composerRef = useRef<ComposerHandle>(null);
+  const lastInsertedIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!pendingInsertPrompt || pendingInsertPrompt.id === lastInsertedIdRef.current) return;
+    lastInsertedIdRef.current = pendingInsertPrompt.id;
+    setComposerText((cur) => (cur ? `${cur}\n${pendingInsertPrompt.text}` : pendingInsertPrompt.text));
+  }, [pendingInsertPrompt]);
+
+  useEffect(() => {
+    const clearFileDrag = () => setPaneFileDragOver(false);
+    window.addEventListener("drop", clearFileDrag, true);
+    window.addEventListener("dragend", clearFileDrag, true);
+    return () => {
+      window.removeEventListener("drop", clearFileDrag, true);
+      window.removeEventListener("dragend", clearFileDrag, true);
+    };
+  }, []);
+  const [compactingState, setCompactingState] = useState<{
+    sessionId: string;
+    fromTokens: number;
+    willAutoResume: boolean;
+  } | null>(null);
+  const [queuedPromptsBySession, setQueuedPromptsBySession] = useState<PromptQueueMap>({});
+  const [pausedQueueKeys, setPausedQueueKeys] = useState<Record<string, boolean>>({});
+  const [isEditingQueued, setIsEditingQueued] = useState(false);
+  const dispatchingQueueRef = useRef(false);
+  const targetRef = useRef(target);
+  targetRef.current = target;
+
+  const lastSyncedSessionMsgRef = useRef<string | null>(null);
+  const lastPrefsUpdatedAtRef = useRef<number>(0);
+  const catalogRef = useRef<OcProviderCatalog | null>(null);
+  catalogRef.current = catalog;
+  const lastAutoCompactedKeyRef = useRef<string | null>(null);
+  const lastAutoCompactAtRef = useRef<number>(0);
+  const compactingInFlightRef = useRef<boolean>(false);
+  const pendingAutoResumeRef = useRef<{
+    machine: MachineTarget;
+    directory: string;
+    sessionId: string;
+    model: SelectedModel;
+    agent: string;
+    variant?: string;
+  } | null>(null);
+
+  const machineName = machine === "peer" ? peerMachineName : localMachineName;
+  const isMacMachine =
+    machine === "peer"
+      ? peerPlatform === "darwin" || /mac/i.test(peerMachineName)
+      : localPlatform === "darwin";
+  const activeProject = useMemo(() => {
+    const list = machine === "peer" ? peerProjects : localProjects;
+    return list.find((p) => p.path === directory) || null;
+  }, [machine, peerProjects, localProjects, directory]);
+
+  const refreshCatalog = useCallback(async () => {
+    const oc = getOcApi(machine);
+    try {
+      const prov = await oc.listProviders(directory || undefined);
+      setCatalog(prov);
+      setSelectedModel((prev) => {
+        if (prev) {
+          const exists = prov.all.some(
+            (p) => p.id === prev.providerID && Boolean(p.models?.[prev.modelID])
+          );
+          if (exists) return prev;
+        }
+        if (defaultModel) {
+          const exists = prov.all.some(
+            (p) => p.id === defaultModel.providerID && Boolean(p.models?.[defaultModel.modelID])
+          );
+          if (exists) return defaultModel;
+        }
+        return pickDefaultModel(prov) || prev;
+      });
+    } catch {
+      // ignore
+    }
+  }, [machine, directory, defaultModel]);
+
+  useEffect(() => {
+    void refreshCatalog();
+  }, [refreshCatalog]);
+
+  // Keep local LM Studio context length automatically synced in Split Pane too
+  useEffect(() => {
+    if (selectedModel?.providerID !== "lmstudio") return;
+    const id = setInterval(() => {
+      void refreshCatalog();
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [selectedModel?.providerID, refreshCatalog]);
+
+  useEffect(() => {
+    if (!directory) return;
+    let cancelled = false;
+    const oc = getOcApi(machine);
+    const root = machine === "peer" ? peerProjectsRoot : localProjectsRoot;
+
+    void Promise.all([
+      oc.getSessionStatuses(directory).catch(() => ({})),
+      oc.listPermissions(directory).catch(() => []),
+      oc.listQuestions(directory).catch(() => []),
+      directory !== root
+        ? getStudioApi(machine)
+            .getFilesTree(directory, 3)
+            .then((r) => r.flat)
+            .catch(() => [] as string[])
+        : Promise.resolve([] as string[]),
+    ]).then(([stMap, perms, qs, flat]) => {
+      if (cancelled) return;
+      setSessionStatuses((prev) => ({ ...prev, ...stMap }));
+      setPermissions(perms);
+      setQuestions(qs);
+      setProjectFilesFlat(flat);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [machine, directory, localProjectsRoot, peerProjectsRoot]);
+
+  useEffect(() => {
+    if (!directory || !sessionId) {
+      setMessages([]);
+      setMessagesLoading(false);
+      return;
+    }
+    const cached = sharedMessageCache.get(machine, directory, sessionId);
+    if (cached) {
+      setMessages(cached);
+      setMessagesLoading(false);
+    } else {
+      setMessages([]);
+      setMessagesLoading(true);
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    getOcApi(machine)
+      .listMessages(directory, sessionId, { signal: controller.signal })
+      .then((list) => {
+        if (cancelled) return;
+        sharedMessageCache.set(machine, directory, sessionId, list);
+        setMessages(list);
+        setMessagesLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled || (err instanceof Error && err.name === "AbortError")) return;
+        if (!cached) setMessages([]);
+        setMessagesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [machine, directory, sessionId]);
+
+  useSessionEvents({
+    machine,
+    directory,
+    trustMode,
+    state: {
+      sessionsByKey,
+      activeSessionId: sessionId,
+      sessionStatuses,
+      messages,
+      permissions,
+      questions,
+    },
+    onApplyState: (next) => {
+      if (next.sessionsByKey !== sessionsByKey) setSessionsByKey(next.sessionsByKey);
+      if (next.sessionStatuses !== sessionStatuses) setSessionStatuses(next.sessionStatuses);
+      if (next.messages !== messages) {
+        setMessages(next.messages);
+        const cur = targetRef.current;
+        if (cur.directory && cur.sessionId) {
+          sharedMessageCache.set(cur.machine, cur.directory, cur.sessionId, next.messages);
+        }
+      }
+      if (next.permissions !== permissions) setPermissions(next.permissions);
+      if (next.questions !== questions) setQuestions(next.questions);
+    },
+    onRawEvent: (evt) => {
+      setSubagentLiveById((prev) =>
+        applySubagentLiveEvent(prev, evt, targetRef.current.sessionId)
+      );
+    },
+    onRefreshDiff: () => {},
+    onRefreshMessages: (m, d, sid) => {
+      void getOcApi(m)
+        .listMessages(d, sid)
+        .then((list) => {
+          sharedMessageCache.set(m, d, sid, list);
+          const cur = targetRef.current;
+          if (cur.machine === m && cur.directory === d && cur.sessionId === sid) {
+            setMessages(list);
+            setMessagesLoading(false);
+          }
+        })
+        .catch(() => {});
+    },
+    onAutoApprovePermission: (m, d, permId) => {
+      void getOcApi(m).replyPermission(d, permId, "always").catch(() => {});
+    },
+    onAutoReviewPermission: (m, d, perm) => {
+      void handleAutoReviewPermission(m, d, perm);
+    },
+  });
+
+  const handleAutoReviewPermission = useCallback(
+    async (m: MachineTarget, d: string, perm: OcPermissionRequest) => {
+      if (!perm?.id || !d) return;
+      if (reviewingPermIdsRef.current.has(perm.id) || manuallyRepliedPermIdsRef.current.has(perm.id)) {
+        return;
+      }
+      reviewingPermIdsRef.current.add(perm.id);
+      setPermissionReviews((prev) => ({
+        ...prev,
+        [perm.id]: { status: "reviewing" },
+      }));
+      try {
+        const verdict = await getStudioApi(m).autoReviewPermission({
+          permission: perm.permission,
+          patterns: perm.patterns || [],
+          metadata: perm.metadata || {},
+          directory: d,
+          sessionID: perm.sessionID,
+          userGoal: extractLatestUserGoal(messagesRef.current),
+          model: selectedModelRef.current,
+        });
+        if (manuallyRepliedPermIdsRef.current.has(perm.id)) return;
+        if (trustModeRef.current !== "auto-review") return;
+
+        const rejectMode = autoReviewRejectMode;
+        const resolved = resolveAutoReviewOutcome(verdict, rejectMode);
+
+        if (resolved.action === "approve") {
+          await getOcApi(m).replyPermission(d, perm.id, "once");
+          setPermissions((prev) => prev.filter((p) => p.id !== perm.id));
+          setPermissionReviews((prev) => {
+            const next = { ...prev };
+            delete next[perm.id];
+            return next;
+          });
+          showToast(formatAutoReviewToast(perm, verdict, rejectMode));
+        } else if (resolved.action === "reject") {
+          await getOcApi(m).replyPermission(d, perm.id, "reject", resolved.feedback);
+          setPermissions((prev) => prev.filter((p) => p.id !== perm.id));
+          setPermissionReviews((prev) => {
+            const next = { ...prev };
+            delete next[perm.id];
+            return next;
+          });
+          showToast(formatAutoReviewToast(perm, verdict, rejectMode));
+        } else {
+          setPermissionReviews((prev) => ({
+            ...prev,
+            [perm.id]: {
+              status: "escalated",
+              risk: verdict.risk,
+              reason: verdict.reason,
+              model: verdict.model,
+              durationMs: verdict.durationMs,
+            },
+          }));
+        }
+      } catch {
+        if (manuallyRepliedPermIdsRef.current.has(perm.id)) return;
+        if (trustModeRef.current === "auto-review" && autoReviewRejectMode === "auto-reject") {
+          const reason = "Auto-Review subagent was unavailable to verify this action";
+          await getOcApi(m)
+            .replyPermission(d, perm.id, "reject", buildAutoReviewRejectFeedback(reason))
+            .catch(() => {});
+          setPermissions((prev) => prev.filter((p) => p.id !== perm.id));
+          setPermissionReviews((prev) => {
+            const next = { ...prev };
+            delete next[perm.id];
+            return next;
+          });
+          showToast(`Auto-Review cancelled (${perm.permission}): ${reason}`);
+        } else {
+          setPermissionReviews((prev) => ({
+            ...prev,
+            [perm.id]: {
+              status: "escalated",
+              risk: "medium",
+              reason: "Auto-Review subagent unreachable — please confirm manually",
+            },
+          }));
+        }
+      } finally {
+        reviewingPermIdsRef.current.delete(perm.id);
+      }
+    },
+    [showToast, autoReviewRejectMode]
+  );
+
+  const isBusy = Boolean(
+    sessionId &&
+      (sessionStatuses[sessionId]?.type === "busy" ||
+        sessionStatuses[sessionId]?.type === "retry")
+  );
+
+  useEffect(() => {
+    if (!isBusy || !sessionId || !directory) return;
+    let cancelled = false;
+    const id = setInterval(() => {
+      const oc = getOcApi(machine);
+      oc.getSessionStatuses(directory)
+        .then((statusMap) => {
+          if (cancelled) return;
+          const live = statusMap[sessionId];
+          if (!live || live.type === "idle") {
+            setSessionStatuses((prev) => ({ ...prev, [sessionId]: { type: "idle" } }));
+            void oc
+              .listMessages(directory, sessionId)
+              .then((list) => {
+                sharedMessageCache.set(machine, directory, sessionId, list);
+                const cur = targetRef.current;
+                if (
+                  !cancelled &&
+                  cur.machine === machine &&
+                  cur.directory === directory &&
+                  cur.sessionId === sessionId
+                ) {
+                  setMessages(list);
+                }
+              })
+              .catch(() => {});
+          } else {
+            setSessionStatuses((prev) => ({ ...prev, [sessionId]: live }));
+          }
+        })
+        .catch(() => {});
+    }, 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [isBusy, sessionId, directory, machine]);
+
+  const {
+    contextUsed,
+    contextLimit,
+    breakdown: contextBreakdown,
+    latestAssistantId,
+    isPostCompaction,
+    compactionFromTokens,
+  } = useMemo(
+    () => extractContextMetrics(messages, catalog, selectedModel, isBusy),
+    [messages, catalog, selectedModel, isBusy]
+  );
+
+  const runningToolNow = useMemo(() => hasActiveToolCall(messages), [messages]);
+
+  const handleCompactPane = useCallback(
+    async (opts?: { autoReason?: string; midRun?: boolean }) => {
+      if (!directory || !sessionId || !selectedModel) return;
+      if (compactingInFlightRef.current) return;
+      compactingInFlightRef.current = true;
+      const oc = getOcApi(machine);
+      const targetSid = sessionId;
+      setCompactingState({
+        sessionId: targetSid,
+        fromTokens: contextUsed,
+        willAutoResume: Boolean(opts?.midRun),
+      });
+      try {
+        if (opts?.midRun) {
+          const provMeta = catalog?.all.find((p) => p.id === selectedModel.providerID);
+          const validVariants = resolveSupportedVariants(provMeta?.models?.[selectedModel.modelID]);
+          const safeVariant = resolveActiveVariant(validVariants, reasoningEffort) ?? undefined;
+          pendingAutoResumeRef.current = {
+            machine,
+            directory,
+            sessionId: targetSid,
+            model: selectedModel,
+            agent: defaultAgent,
+            variant: safeVariant,
+          };
+          await oc.abortSession(directory, targetSid).catch(() => {});
+          await new Promise((r) => setTimeout(r, 450));
+        } else {
+          pendingAutoResumeRef.current = null;
+        }
+        showToast(opts?.autoReason || "Deep context compaction started (right pane)…");
+        await oc.summarizeSession(directory, targetSid, selectedModel);
+        const refreshed = await oc.listMessages(directory, targetSid).catch(() => null);
+        if (refreshed && targetRef.current.sessionId === targetSid) {
+          setMessages(refreshed);
+          const newest = refreshed[refreshed.length - 1];
+          if (newest?.info.role === "assistant" && newest.info.error) {
+            pendingAutoResumeRef.current = null;
+            const errMsg =
+              newest.info.error.data?.message ||
+              newest.info.error.message ||
+              newest.info.error.name ||
+              "Compaction failed";
+            showToast(`Compaction failed: ${errMsg}`);
+          }
+        }
+      } catch (e) {
+        const isClientTimeout =
+          e instanceof Error && (e.name === "AbortError" || /abort|timeout/i.test(e.message));
+        if (!isClientTimeout) {
+          pendingAutoResumeRef.current = null;
+          showToast(e instanceof Error ? e.message : "Compaction failed");
+        } else {
+          showToast("Compaction is still running on server — will resume when finished…");
+        }
+      } finally {
+        compactingInFlightRef.current = false;
+        setCompactingState((cur) => (cur?.sessionId === targetSid ? null : cur));
+      }
+    },
+    [machine, directory, sessionId, selectedModel, defaultAgent, reasoningEffort, catalog, contextUsed, showToast]
+  );
+
+  const isPaneCompactingNow = Boolean(compactingState && compactingState.sessionId === sessionId);
+
+  // Resume mid-run auto-compaction in right pane
+  useEffect(() => {
+    const pending = pendingAutoResumeRef.current;
+    if (!pending) return;
+    if (isBusy || isPaneCompactingNow || !isPostCompaction || pending.sessionId !== sessionId) return;
+    pendingAutoResumeRef.current = null;
+    const oc = getOcApi(pending.machine);
+    setSessionStatuses((prev) => ({ ...prev, [pending.sessionId]: { type: "busy" } }));
+    void oc
+      .getSessionTodos(pending.directory, pending.sessionId)
+      .then((freshTodos) =>
+        oc.sendPromptAsync(pending.directory, pending.sessionId, {
+          model: pending.model,
+          agent: pending.agent || undefined,
+          variant: pending.variant,
+          parts: buildCompactionResumeParts(freshTodos),
+        })
+      )
+      .then(() => showToast("Right pane auto-compact finished — resuming"))
+      .catch(() => {
+        setSessionStatuses((prev) => ({ ...prev, [pending.sessionId]: { type: "idle" } }));
+      });
+  }, [isBusy, isPaneCompactingNow, isPostCompaction, sessionId, showToast]);
+
+  // Independent Auto-Compact trigger for right pane
+  useEffect(() => {
+    if (Date.now() - lastAutoCompactAtRef.current < 30_000) return;
+    const decision = shouldTriggerAutoCompact({
+      settings: autoCompact,
+      sessionId,
+      latestAssistantId,
+      contextUsed,
+      contextLimit,
+      isBusy,
+      hasRunningTool: runningToolNow,
+      isPostCompaction,
+      isCompactingInProgress: compactingInFlightRef.current,
+      lastTriggeredKey: lastAutoCompactedKeyRef.current,
+    });
+    if (!decision || !directory || !selectedModel) return;
+    lastAutoCompactedKeyRef.current = decision.key;
+    lastAutoCompactAtRef.current = Date.now();
+    const pct = Math.round((contextUsed / contextLimit) * 100);
+    void handleCompactPane({
+      midRun: decision.midRun,
+      autoReason: decision.midRun
+        ? `Right pane auto-compacting mid-run (${pct}% ≥ ${autoCompact.thresholdPct}%)…`
+        : `Right pane auto-compacting (${pct}% ≥ ${autoCompact.thresholdPct}%)…`,
+    });
+  }, [
+    autoCompact,
+    sessionId,
+    directory,
+    selectedModel,
+    latestAssistantId,
+    contextUsed,
+    contextLimit,
+    isBusy,
+    runningToolNow,
+    isPostCompaction,
+    handleCompactPane,
+  ]);
+
+  const persistPanePrefs = useCallback(
+    (
+      sid: string | null,
+      partial: {
+        model?: SelectedModel | null;
+        reasoningEffort?: string;
+        autoCompact?: AutoCompactSettings;
+        autoCompactByModel?: AutoCompactByModelMap;
+      }
+    ) => {
+      if (!sid) return;
+      lastPrefsUpdatedAtRef.current = Math.max(lastPrefsUpdatedAtRef.current, Date.now() + 500);
+      void getStudioApi(machine)
+        .saveSessionPrefs({ sessionId: sid, ...partial })
+        .then((res) => {
+          if (res?.prefs?.updatedAt) {
+            lastPrefsUpdatedAtRef.current = Math.max(
+              lastPrefsUpdatedAtRef.current,
+              res.prefs.updatedAt
+            );
+          }
+        })
+        .catch(() => {});
+    },
+    [machine]
+  );
+
+  // Sync per-session preferences (model, reasoning, auto-compact) from host Gateway
+  useEffect(() => {
+    lastPrefsUpdatedAtRef.current = 0;
+    lastSyncedSessionMsgRef.current = null;
+    setSessionAutoCompactByModel({});
+    setLegacySessionAutoCompact(null);
+    if (!sessionId) return;
+    const sid = sessionId;
+    let cancelled = false;
+
+    const pullPrefs = async () => {
+      try {
+        const res = await getStudioApi(machine).getSessionPrefs(sid);
+        const prefs = res?.prefs;
+        if (cancelled || !prefs || prefs.sessionId !== targetRef.current.sessionId) return;
+        if (prefs.updatedAt <= lastPrefsUpdatedAtRef.current) return;
+        lastPrefsUpdatedAtRef.current = prefs.updatedAt;
+
+        let targetModel = prefs.model || null;
+        if (targetModel) {
+          const cat = catalogRef.current;
+          const exists =
+            !cat ||
+            cat.all.some(
+              (p) =>
+                p.id === targetModel!.providerID && Boolean(p.models?.[targetModel!.modelID])
+            );
+          if (exists) {
+            setSelectedModel(targetModel);
+          } else {
+            targetModel = null;
+          }
+        }
+        if (prefs.reasoningEffort) {
+          const cat = catalogRef.current;
+          if (prefs.reasoningEffort === "auto" || !cat || !targetModel) {
+            setReasoningEffort(prefs.reasoningEffort);
+          } else {
+            const prov = cat.all.find((p) => p.id === targetModel!.providerID);
+            const valid = resolveSupportedVariants(prov?.models?.[targetModel!.modelID]);
+            setReasoningEffort(
+              valid.includes(prefs.reasoningEffort) ? prefs.reasoningEffort : "auto"
+            );
+          }
+        }
+        if (prefs.autoCompactByModel && typeof prefs.autoCompactByModel === "object") {
+          setSessionAutoCompactByModel(sanitizeAutoCompactMap(prefs.autoCompactByModel));
+        }
+        if (prefs.autoCompact) {
+          setLegacySessionAutoCompact({
+            model: prefs.model || null,
+            autoCompact: normalizeAutoCompactSettings(prefs.autoCompact),
+          });
+        } else {
+          setLegacySessionAutoCompact(null);
+        }
+      } catch {
+        // Older gateway without /session-prefs falls back to message-based sync below
+      }
+    };
+
+    void pullPrefs();
+    const onFocus = () => void pullPrefs();
+    window.addEventListener("focus", onFocus);
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void pullPrefs();
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      clearInterval(id);
+    };
+  }, [machine, sessionId]);
+
+  const paneRunSettings = useMemo(() => extractSessionRunSettings(messages), [messages]);
+
+  useEffect(() => {
+    if (!sessionId || !catalog || !paneRunSettings.sourceMessageId) return;
+    const msgKey = `${sessionId}:${paneRunSettings.sourceMessageId}`;
+    if (lastSyncedSessionMsgRef.current === msgKey) return;
+    const matchingMsgs = messages.filter((m) => m.info.sessionID === sessionId);
+    if (matchingMsgs.length === 0) return;
+
+    const latestMsg = matchingMsgs[matchingMsgs.length - 1];
+    const rawTs = latestMsg.info.time?.completed || latestMsg.info.time?.created || 0;
+    const latestMsgMs = rawTs > 1e12 ? rawTs : rawTs * 1000;
+    if (lastPrefsUpdatedAtRef.current > 0 && lastPrefsUpdatedAtRef.current > latestMsgMs) {
+      lastSyncedSessionMsgRef.current = msgKey;
+      return;
+    }
+
+    let resolvedModel = selectedModel;
+    if (paneRunSettings.model) {
+      const prov = catalog.all.find((p) => p.id === paneRunSettings.model!.providerID);
+      if (prov?.models?.[paneRunSettings.model.modelID]) {
+        resolvedModel = paneRunSettings.model;
+        setSelectedModel(paneRunSettings.model);
+      }
+    }
+    if (paneRunSettings.variant && resolvedModel) {
+      const prov = catalog.all.find((p) => p.id === resolvedModel.providerID);
+      const valid = resolveSupportedVariants(prov?.models?.[resolvedModel.modelID]);
+      if (valid.includes(paneRunSettings.variant)) {
+        setReasoningEffort(paneRunSettings.variant);
+      } else if (reasoningEffort !== "auto" && !valid.includes(reasoningEffort)) {
+        setReasoningEffort("auto");
+      }
+    }
+    lastSyncedSessionMsgRef.current = msgKey;
+  }, [sessionId, catalog, paneRunSettings, messages, selectedModel, reasoningEffort]);
+
+  const handleSend = useCallback(
+    async (
+      text: string,
+      attachments: ComposerAttachment[],
+      opts?: { rawParts?: ContinuePromptPayload["parts"] }
+    ) => {
+      if (!directory) return;
+      const oc = getOcApi(machine);
+      let sid = sessionId;
+      setLastAbortedSessionId(null);
+      try {
+        if (!sid) {
+          const created = await oc.createSession(directory, { trustMode });
+          sid = created.id;
+          onSessionListChanged(machine, directory, created);
+          onChangeTarget({ machine, directory, sessionId: created.id });
+        }
+
+        const parts: Array<
+          | {
+              type: "text";
+              text: string;
+              synthetic?: boolean;
+              ignored?: boolean;
+              metadata?: Record<string, unknown>;
+            }
+          | { type: "file"; mime: string; url: string; filename?: string }
+        > = [];
+        if (opts?.rawParts && opts.rawParts.length > 0) {
+          parts.push(...opts.rawParts);
+        } else if (text) {
+          parts.push({ type: "text", text });
+        }
+        for (const att of attachments) {
+          parts.push({
+            type: "file",
+            mime: att.mime,
+            url: att.url,
+            filename: att.filename,
+          });
+        }
+
+        const provMeta = catalog?.all.find((p) => p.id === selectedModel?.providerID);
+        const validVariants = resolveSupportedVariants(
+          provMeta?.models?.[selectedModel?.modelID || ""]
+        );
+        const safeVariant = resolveActiveVariant(validVariants, reasoningEffort) ?? undefined;
+
+        setSessionStatuses((prev) => ({ ...prev, [sid!]: { type: "busy" } }));
+        const sendModelKey = getModelKey(selectedModel);
+        persistPanePrefs(sid, {
+          model: selectedModel,
+          reasoningEffort,
+          ...(sendModelKey ? { autoCompactByModel: { [sendModelKey]: autoCompact } } : {}),
+        });
+        await oc.sendPromptAsync(directory, sid, {
+          model: selectedModel || undefined,
+          agent: defaultAgent || undefined,
+          variant: safeVariant,
+          parts,
+        });
+      } catch (e) {
+        if (sid) setSessionStatuses((prev) => ({ ...prev, [sid!]: { type: "idle" } }));
+        showToast(e instanceof Error ? e.message : "Failed to send prompt");
+      }
+    },
+    [
+      machine,
+      directory,
+      sessionId,
+      trustMode,
+      selectedModel,
+      defaultAgent,
+      reasoningEffort,
+      autoCompact,
+      catalog,
+      persistPanePrefs,
+      onChangeTarget,
+      onSessionListChanged,
+      showToast,
+    ]
+  );
+
+  const handleContinueInterrupted = useCallback(
+    (payload: ContinuePromptPayload) => {
+      if (isBusy) return;
+      showToast("Continuing interrupted work…");
+      void handleSend(payload.visibleText, [], { rawParts: payload.parts });
+    },
+    [isBusy, handleSend, showToast]
+  );
+
+  const handleInterruptAndSend = useCallback(
+    async (text: string, attachments: ComposerAttachment[]) => {
+      if (!directory || !sessionId) {
+        await handleSend(text, attachments);
+        return;
+      }
+      dispatchingQueueRef.current = true;
+      pendingAutoResumeRef.current = null;
+      try {
+        const oc = getOcApi(machine);
+        showToast("Interrupting right pane and sending your prompt…");
+        await abortAndWaitUntilIdle({
+          sessionId,
+          abort: () => oc.abortSession(directory, sessionId),
+          getStatuses: () => oc.getSessionStatuses(directory),
+        });
+        await handleSend(text, attachments);
+      } finally {
+        dispatchingQueueRef.current = false;
+      }
+    },
+    [machine, directory, sessionId, handleSend, showToast]
+  );
+
+  const activePermissions = useMemo(
+    () => permissions.filter((p) => !sessionId || p.sessionID === sessionId),
+    [permissions, sessionId]
+  );
+  const activeQuestions = useMemo(
+    () => questions.filter((q) => !sessionId || q.sessionID === sessionId),
+    [questions, sessionId]
+  );
+
+  const paneQueueKey = makeQueueKey(machine, sessionId);
+  const paneQueuedPrompts = paneQueueKey ? queuedPromptsBySession[paneQueueKey] || [] : [];
+  const paneQueuePaused = paneQueueKey ? Boolean(pausedQueueKeys[paneQueueKey]) : false;
+  const isPaneCompacting = Boolean(compactingState && compactingState.sessionId === sessionId);
+
+  useEffect(() => {
+    if (!paneQueueKey) return;
+    if (dispatchingQueueRef.current) return;
+    const ready = shouldDispatchQueuedPrompt({
+      queueLength: paneQueuedPrompts.length,
+      isBusy,
+      isCompacting: isPaneCompacting,
+      hasPendingAutoResume: Boolean(pendingAutoResumeRef.current),
+      hasPendingInteraction: activePermissions.length > 0 || activeQuestions.length > 0,
+      isPaused: paneQueuePaused,
+      isEditingQueue: isEditingQueued,
+      hasActiveSession: Boolean(sessionId && directory),
+    });
+    if (!ready) return;
+
+    const timer = setTimeout(() => {
+      if (dispatchingQueueRef.current) return;
+      const list = queuedPromptsBySession[paneQueueKey] || [];
+      if (list.length === 0) return;
+      dispatchingQueueRef.current = true;
+      const { map: nextMap, item } = dequeuePrompt(queuedPromptsBySession, paneQueueKey);
+      if (!item) {
+        dispatchingQueueRef.current = false;
+        return;
+      }
+      setQueuedPromptsBySession(nextMap);
+      showToast("Running queued follow-up (right pane)…");
+      void handleSend(item.text, item.attachments).finally(() => {
+        dispatchingQueueRef.current = false;
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    paneQueueKey,
+    paneQueuedPrompts.length,
+    queuedPromptsBySession,
+    isBusy,
+    isPaneCompacting,
+    activePermissions.length,
+    activeQuestions.length,
+    paneQueuePaused,
+    isEditingQueued,
+    sessionId,
+    directory,
+    handleSend,
+    showToast,
+  ]);
+
+  const modelLabel = selectedModel
+    ? `${selectedModel.providerID}/${selectedModel.modelID}`
+    : "No model";
+
+  const mergedStatuses = useMemo(
+    () => ({ ...globalSessionStatuses, ...sessionStatuses }),
+    [globalSessionStatuses, sessionStatuses]
+  );
+
+  const [paneDragOver, setPaneDragOver] = useState(false);
+
+  const localIsMac = localPlatform === "darwin";
+  const peerIsMac = peerPlatform === "darwin" || /mac/i.test(peerMachineName);
+
+  const paneTargetPicker = useMemo(
+    () => ({
+      activeMachine: machine,
+      activeDirectory: directory,
+      activeProject,
+      localMachineName,
+      localIsMac,
+      localProjectsRoot,
+      localProjects,
+      peerMachineName,
+      peerIsMac,
+      peerOnline,
+      peerProjectsRoot,
+      peerProjects,
+      onSelectTarget: (nextMachine: MachineTarget, nextDir: string, label: string) => {
+        onSelectPaneTarget(nextMachine, nextDir, label, messages.length > 0);
+      },
+    }),
+    [
+      machine,
+      directory,
+      activeProject,
+      localMachineName,
+      localIsMac,
+      localProjectsRoot,
+      localProjects,
+      peerMachineName,
+      peerIsMac,
+      peerOnline,
+      peerProjectsRoot,
+      peerProjects,
+      messages.length,
+      onSelectPaneTarget,
+    ]
+  );
+
+  return (
+    <section
+      onMouseDown={onFocus}
+      onDragOver={(e) => {
+        if (hasChatDragData(e.dataTransfer)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setPaneDragOver(true);
+          return;
+        }
+        if (hasExternalFileDrag(e.dataTransfer, Boolean(getActiveDragPayload()))) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          setPaneFileDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setPaneDragOver(false);
+          setPaneFileDragOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        const payload = readDragPayload(e.dataTransfer);
+        setPaneDragOver(false);
+        setPaneFileDragOver(false);
+        setActiveDragPayload(null);
+        if (payload) {
+          e.preventDefault();
+          onDropChat(payload);
+          return;
+        }
+        if (hasExternalFileDrag(e.dataTransfer, false)) {
+          e.preventDefault();
+          e.stopPropagation();
+          void composerRef.current?.attachFromDataTransfer(e.dataTransfer);
+        }
+      }}
+      className={`h-full min-w-0 overflow-hidden flex flex-col bg-[#0b0c0f] relative border-t-2 transition-colors ${
+        paneDragOver
+          ? "border-t-violet-400 ring-1 ring-inset ring-violet-400/45"
+          : focused
+            ? "border-t-violet-400/90"
+            : "border-t-transparent"
+      }`}
+    >
+      {paneFileDragOver && (
+        <div className="absolute inset-2 z-50 rounded-2xl border-2 border-dashed border-violet-400/80 bg-[#0b0e18]/75 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
+          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#131826]/95 border border-violet-400/45 shadow-2xl text-violet-200 text-[13px] font-medium">
+            <ImagePlus className="w-4 h-4 text-violet-300" />
+            <span>Drop image or file to attach</span>
+          </div>
+        </div>
+      )}
+      <PaneTabBar
+        paneId="secondary"
+        tabs={tabs}
+        activeTabId={activeTabId}
+        accent="violet"
+        focused={focused}
+        localMachineName={localMachineName}
+        peerMachineName={peerMachineName}
+        localIsMac={localIsMac}
+        peerIsMac={peerIsMac}
+        sessionStatuses={mergedStatuses}
+        onSelectTab={onSelectTab}
+        onNewTab={onNewTab}
+        onCloseTab={onCloseTab}
+        onDropChat={onDropChat}
+      />
+
+      {/* Symmetric h-11 pane header matching the left pane pixel-for-pixel */}
+      <div className="@container h-11 shrink-0 px-2 bg-[#0f1219] border-b border-[#1d2331] flex items-center justify-between gap-1.5 overflow-hidden">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              focused
+                ? "bg-violet-400 shadow-[0_0_6px_rgba(167,139,250,0.9)]"
+                : "bg-slate-600"
+            }`}
+            title={focused ? "Focused pane (sidebar clicks open here)" : "Click pane to focus"}
+          />
+          <ModelPicker
+            catalog={catalog}
+            selected={selectedModel}
+            compact
+            onSelect={(m) => {
+              lastAutoCompactAtRef.current = 0;
+              lastAutoCompactedKeyRef.current = null;
+              setSelectedModel(m);
+              localStorage.setItem(STORAGE_SPLIT_MODEL, JSON.stringify(m));
+              const prov = catalog?.all.find((p) => p.id === m.providerID);
+              const nextVariants = resolveSupportedVariants(prov?.models?.[m.modelID]);
+              let nextEffort = reasoningEffort;
+              if (nextEffort !== "auto" && !nextVariants.includes(nextEffort)) {
+                nextEffort = "auto";
+                setReasoningEffort("auto");
+                localStorage.setItem(STORAGE_SPLIT_EFFORT, "auto");
+              }
+              persistPanePrefs(sessionId, { model: m, reasoningEffort: nextEffort });
+            }}
+            onOpenProviders={onOpenProviders}
+          />
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <ContextReasoningPill
+            catalog={catalog}
+            selectedModel={selectedModel}
+            reasoningEffort={reasoningEffort}
+            onSelectEffort={(eff) => {
+              setReasoningEffort(eff);
+              localStorage.setItem(STORAGE_SPLIT_EFFORT, eff);
+              persistPanePrefs(sessionId, { reasoningEffort: eff });
+            }}
+            contextUsed={contextUsed}
+            contextLimit={contextLimit}
+            contextBreakdown={contextBreakdown}
+            isPostCompaction={isPostCompaction}
+            compactionFromTokens={compactionFromTokens}
+            autoCompact={autoCompact}
+            onChangeAutoCompact={(next) => {
+              const normalized = normalizeAutoCompactSettings(next);
+              const modelKey = getModelKey(selectedModel);
+              if (!modelKey) return;
+              lastAutoCompactAtRef.current = 0;
+              lastAutoCompactedKeyRef.current = null;
+              setLocalAutoCompactByModel((prev) => {
+                const updated = { ...prev, [modelKey]: normalized };
+                saveAutoCompactByModel(updated);
+                return updated;
+              });
+              setSessionAutoCompactByModel((prev) => ({ ...prev, [modelKey]: normalized }));
+              persistPanePrefs(sessionId, {
+                model: selectedModel,
+                autoCompactByModel: { [modelKey]: normalized },
+              });
+            }}
+            onCompact={() => void handleCompactPane()}
+            canCompact={Boolean(sessionId && selectedModel)}
+            isBusy={isBusy}
+            compactLayout
+          />
+
+          <TargetPicker
+            {...paneTargetPicker}
+            hasMessages={messages.length > 0}
+            compact
+          />
+
+          <button
+            type="button"
+            onClick={onClose}
+            title={`Close split view (${formatShortcut("mod+\\")})`}
+            className="p-1 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <ChatStream
+        messages={filterMessagesForSession(messages, sessionId)}
+        isLoading={messagesLoading}
+        isBusy={isBusy}
+        isCompacting={isPaneCompacting}
+        compactingFromTokens={
+          compactingState?.sessionId === sessionId
+            ? compactingState.fromTokens
+            : compactionFromTokens
+        }
+        compactingAutoResume={Boolean(
+          compactingState?.sessionId === sessionId
+            ? compactingState.willAutoResume
+            : pendingAutoResumeRef.current?.sessionId === sessionId
+        )}
+        sessionStatus={sessionId ? sessionStatuses[sessionId] || null : null}
+        activeMachineName={machineName}
+        activeProject={activeProject}
+        selectedModel={selectedModel}
+        targetPicker={paneTargetPicker}
+        mcpCount={mcpCount}
+        skillsCount={skills.length}
+        permissions={activePermissions}
+        permissionReviews={permissionReviews}
+        questions={activeQuestions}
+        onReplyPermission={async (id, reply, msg) => {
+          if (!directory) return;
+          manuallyRepliedPermIdsRef.current.add(id);
+          await getOcApi(machine).replyPermission(directory, id, reply, msg);
+          setPermissions((prev) => prev.filter((p) => p.id !== id));
+          setPermissionReviews((prev) => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+        }}
+        onReplyQuestion={async (id, answers) => {
+          if (!directory) return;
+          await getOcApi(machine).replyQuestion(directory, id, answers);
+          setQuestions((prev) => prev.filter((q) => q.id !== id));
+        }}
+        onRejectQuestion={async (id) => {
+          if (!directory) return;
+          await getOcApi(machine).rejectQuestion(directory, id);
+          setQuestions((prev) => prev.filter((q) => q.id !== id));
+        }}
+        onForkAt={async (messageId) => {
+          if (!directory || !sessionId) return;
+          try {
+            const forked = await getOcApi(machine).forkSession(directory, sessionId, messageId);
+            onSessionListChanged(machine, directory, forked);
+            onChangeTarget({ machine, directory, sessionId: forked.id });
+            showToast("Forked chat in right pane");
+          } catch (e) {
+            showToast(e instanceof Error ? e.message : "Fork failed");
+          }
+        }}
+        onRevertTo={async (messageId) => {
+          if (!directory || !sessionId) return;
+          try {
+            await getOcApi(machine).revertSession(directory, sessionId, messageId);
+            const refreshed = await getOcApi(machine).listMessages(directory, sessionId);
+            setMessages(refreshed);
+            showToast("Reverted message in right pane");
+          } catch (e) {
+            showToast(e instanceof Error ? e.message : "Revert failed");
+          }
+        }}
+        onQuickPrompt={(prompt) => void handleSend(prompt, [])}
+        onContinueInterrupted={handleContinueInterrupted}
+        wasRecentlyAborted={Boolean(sessionId && lastAbortedSessionId === sessionId)}
+        searchOpen={searchOpen}
+        onCloseSearch={onCloseSearch}
+        agents={agents}
+        subagentLiveById={subagentLiveById}
+        onLoadChildTrace={async (childSessionId) => {
+          if (!directory) return [];
+          return getOcApi(machine).listMessages(directory, childSessionId);
+        }}
+        onAbortSubagent={(childSessionId, reason) => {
+          if (!directory) return;
+          void getOcApi(machine)
+            .abortSession(directory, childSessionId)
+            .then(() => {
+              showToast(
+                reason
+                  ? `Watchdog stopped subagent: ${reason}`
+                  : "Stopped subagent in right pane"
+              );
+            })
+            .catch(() => {});
+        }}
+        watchdogMode={watchdogMode}
+        onCycleWatchdogMode={() => {
+          setWatchdogMode((cur) => {
+            const next = nextWatchdogMode(cur);
+            saveWatchdogMode(next);
+            showToast(`Subagent Watchdog: ${next}`);
+            return next;
+          });
+        }}
+      />
+
+      <Composer
+        ref={composerRef}
+        value={composerText}
+        onChange={setComposerText}
+        onSend={(txt, atts) => {
+          if (paneQueueKey && pausedQueueKeys[paneQueueKey]) {
+            setPausedQueueKeys((prev) => ({ ...prev, [paneQueueKey]: false }));
+          }
+          return handleSend(txt, atts);
+        }}
+        onInterruptAndSend={(txt, atts) => handleInterruptAndSend(txt, atts)}
+        onQueuePrompt={(txt, atts) => {
+          if (!paneQueueKey) return;
+          setQueuedPromptsBySession((prev) => enqueuePrompt(prev, paneQueueKey, txt, atts).map);
+          setPausedQueueKeys((prev) => ({ ...prev, [paneQueueKey]: false }));
+        }}
+        queuedPrompts={paneQueuedPrompts}
+        queuePaused={paneQueuePaused}
+        onRemoveQueued={(id) => {
+          if (!paneQueueKey) return;
+          setQueuedPromptsBySession((prev) => removeQueuedPrompt(prev, paneQueueKey, id));
+        }}
+        onUpdateQueued={(id, nextText) => {
+          if (!paneQueueKey) return;
+          setQueuedPromptsBySession((prev) =>
+            updateQueuedPrompt(prev, paneQueueKey, id, nextText)
+          );
+        }}
+        onEditQueued={(item) => {
+          if (!paneQueueKey) return;
+          setQueuedPromptsBySession((prev) => removeQueuedPrompt(prev, paneQueueKey, item.id));
+          setComposerText((cur) => (cur ? `${cur}\n${item.text}` : item.text));
+        }}
+        onEditingQueuedChange={setIsEditingQueued}
+        onRunQueuedNow={(id) => {
+          if (!paneQueueKey) return;
+          const { map: nextMap, item } = dequeuePrompt(queuedPromptsBySession, paneQueueKey, id);
+          if (!item) return;
+          setQueuedPromptsBySession(nextMap);
+          setPausedQueueKeys((prev) => ({ ...prev, [paneQueueKey]: false }));
+          if (isBusy) {
+            void handleInterruptAndSend(item.text, item.attachments);
+          } else {
+            void handleSend(item.text, item.attachments);
+          }
+        }}
+        onResumeQueue={() => {
+          if (!paneQueueKey) return;
+          setPausedQueueKeys((prev) => ({ ...prev, [paneQueueKey]: false }));
+        }}
+        onAbort={() => {
+          pendingAutoResumeRef.current = null;
+          if (sessionId) setLastAbortedSessionId(sessionId);
+          if (paneQueueKey && paneQueuedPrompts.length > 0) {
+            setPausedQueueKeys((prev) => ({ ...prev, [paneQueueKey]: true }));
+          }
+          if (directory && sessionId) {
+            void getOcApi(machine).abortSession(directory, sessionId);
+          }
+        }}
+        isBusy={isBusy}
+        disabled={!directory}
+        skills={skills}
+        projectFiles={projectFilesFlat}
+        modelLabel={`${machineName} · ${modelLabel}`}
+        onOpenPromptLibrary={onOpenPromptLibrary}
+      />
+    </section>
+  );
+};

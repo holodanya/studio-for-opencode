@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  ENGINE_SHA256: "9A735720499BFAED8FC62DB6F45123AEBFF929F33AF885038068E8068DA51CF5"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            ui/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          npm --prefix server ci
+          npm --prefix ui ci
+          npm --prefix desktop ci
+
+      - name: Fetch engine
+        shell: pwsh
+        run: ./scripts/fetch-engine.ps1 -Version v1.19.6 -Destination engine
+
+      - name: Build
+        shell: bash
+        run: npm run build
+
+      - name: Build portable bundle
+        shell: pwsh
+        run: ./scripts/build-portable-win.ps1 -SkipSmokeTest -EngineSha256 "$env:ENGINE_SHA256"
+
+      - name: Generate SHA256
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem release-portable/*.zip | Select-Object -First 1
+          if (-not $zip) { throw "No portable ZIP produced" }
+          $sha = (Get-FileHash -Algorithm SHA256 -Path $zip.FullName).Hash
+          Set-Content -Path "$($zip.FullName).sha256" -Value "$sha  $($zip.Name)" -Encoding ascii
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-win-x64
+          path: |
+            release-portable/*.zip
+            release-portable/*.sha256
+          if-no-files-found: error
+
+      - name: Determine release tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            V=$(node -p "require('./package.json').version")
+            echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          ZIP=$(ls release-portable/*.zip | head -n1)
+          SHA=$(ls release-portable/*.sha256 | head -n1)
+          PRE=""
+          case "$TAG" in
+            *beta*) PRE="--prerelease" ;;
+          esac
+          gh release create "$TAG" "$ZIP" "$SHA" --title "$TAG" --notes "Studio for OpenCode portable build for $TAG" $PRE

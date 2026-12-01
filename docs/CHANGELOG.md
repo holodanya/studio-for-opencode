@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0-beta.1] — 2026-12-01
+
+First public beta of **Studio for OpenCode**.
+
+### Added
+
+- Portable Windows x64 desktop studio wrapping the OpenCode engine, distributed
+  as a self-contained ZIP (no Node.js or Python required on the target machine).
+- Built-in free OpenCode models enabled out of the box, with support for cloud
+  providers (OpenAI, Anthropic, Google, Venice AI, OpenRouter) and local models
+  (LM Studio and other local endpoints).
+- Single-folder data layout: settings, sessions, and the auth token live in
+  `data\state\`, logs in `logs\` next to the executable.
+- Unified versioning (`0.1.0-beta.1`) across the project and its documentation.
+- Sanitized public export: no personal configs, tokens, paths, or private
+  provider settings in the repository or the release bundle.
+- Update script (`scripts\Update-StudioForOpenCode.ps1`) for in-place upgrades
+  that preserve `data\`.
+- `scripts/fetch-engine.ps1` for downloading the OpenCode engine binary at
+  build time, with hash verification of the downloaded archive.
+- CI secret scanning with [gitleaks](https://github.com/gitleaks/gitleaks) to
+  catch committed credentials before they reach the default branch.
+- GitHub Actions CI on `windows-latest` with Node.js 22 (typecheck + server 42
+  tests + UI 87 tests).
+- Documentation set: install, update, configuration, architecture, releasing,
+  security, contributing, roadmap, and third-party notices (EN + RU where
+  applicable).
+- MIT license for the project code and a third-party notices file.
+
+### Changed
+
+- Renamed the product to "Studio for OpenCode" (release asset, executable, and
+  repository naming).
+- Packaged the OpenCode engine (v1.19.6) inside the release ZIP; the binary is
+  fetched at build time rather than committed to git.
+
+### Fixed
+
+- Build pipeline now rejects bundles that accidentally contain secrets or
+  personal files (security check in `scripts\build-portable-win.ps1`).
+
+### Security
+
+- Studio and engine bind to `127.0.0.1` only.
+- No telemetry; prompts are sent only to the provider the user configures.
+
+[0.1.0-beta.1]: https://github.com/holodanya/studio-for-opencode/releases/tag/v0.1.0-beta.1

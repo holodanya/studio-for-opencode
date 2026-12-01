@@ -1,0 +1,54 @@
+﻿# --- Dependencies ---
+node_modules/
+**/node_modules/
+
+# --- Build output ---
+dist/
+**/dist/
+build/
+out/
+desktop/release/
+desktop/release-*/
+release-portable/
+release-*/
+
+# --- Engine (downloaded, never committed) ---
+engine/opencode.exe
+engine/opencode
+engine/*.zip
+
+# --- Runtime state & user data ---
+logs/
+state/
+data/
+config/opencode.studio.json
+config/opencode.studio.mac.json
+config/custom-providers.json
+config/*.bak*
+config.json
+
+# --- Logs & databases ---
+*.log
+*.db
+*.sqlite*
+
+# --- Secrets & credentials ---
+.env*
+auth.json
+userdata/
+
+# --- Temporary files ---
+temp/
+tmp/
+_smoke-state/
+
+# --- OS junk ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Archives & binaries (never ignore PowerShell scripts) ---
+*.zip
+*.7z
+*.exe
+!scripts/**/*.ps1
