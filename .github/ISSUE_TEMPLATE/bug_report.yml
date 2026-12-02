@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a crash, broken UI, engine issue, or update problem
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Never paste `studio-token`, API keys, `.env` contents, or private personal paths.**
+  - type: input
+    id: version
+    attributes:
+      label: Studio for OpenCode version
+      placeholder: "e.g. 0.1.0-beta.2"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "e.g. Windows 11 24H2 x64"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Studio for OpenCode
+        2. Go to ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log excerpt (sanitized)
+      description: Paste any relevant error lines from `logs\` after removing any personal paths or secrets.
+      render: text

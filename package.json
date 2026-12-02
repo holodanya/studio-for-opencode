@@ -5,6 +5,15 @@
   "license": "MIT",
   "author": "Studio for OpenCode contributors",
   "description": "Unofficial portable desktop studio for OpenCode",
+  "keywords": [
+    "opencode",
+    "ai",
+    "coding-assistant",
+    "desktop",
+    "electron",
+    "portable",
+    "windows"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/holodanya/studio-for-opencode.git"
