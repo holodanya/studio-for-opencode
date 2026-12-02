@@ -74,20 +74,24 @@ test("duplicate permission.asked is replied only once", async () => {
 });
 
 test("non-OK reply status releases requestId so a retry can succeed", async () => {
-  let attempt = 0;
+  let replyAttempts = 0;
   const logs = [];
   const approver = new SessionTrustApprover({
     engineUrl: "http://engine",
     getTrustMode: (sid) => (sid === "root" ? "full-access" : undefined),
-    fetchImpl: async () => {
-      attempt += 1;
-      return new Response("err", { status: attempt === 1 ? 500 : 200 });
+    fetchImpl: async (url, init) => {
+      if (init?.method === "POST" && String(url).includes("/permission/")) {
+        replyAttempts += 1;
+        return new Response("err", { status: replyAttempts === 1 ? 500 : 200 });
+      }
+      return new Response(JSON.stringify({ id: "root" }), { status: 200 });
     },
     log: (line) => logs.push(line),
   });
   approver.handleEvent(asked("p-retry", "root"));
   await waitFor(() => logs.some((l) => l.includes("released for retry")));
+  assert.equal(replyAttempts, 1);
   approver.handleEvent(asked("p-retry", "root"));
-  await waitFor(() => attempt === 2);
-  assert.equal(attempt, 2);
+  await waitFor(() => replyAttempts === 2);
+  assert.equal(replyAttempts, 2);
 });

@@ -312,10 +312,7 @@ test("EngineReloadScheduler never overlaps two dispose passes", async () => {
   let active = 0;
   let maxActive = 0;
   const calls = [];
-  let markFirstStarted;
-  const firstStarted = new Promise((resolve) => {
-    markFirstStarted = resolve;
-  });
+  let firstStarted = false;
   let releaseFirst;
   const firstGate = new Promise((resolve) => {
     releaseFirst = resolve;
@@ -325,7 +322,7 @@ test("EngineReloadScheduler never overlaps two dispose passes", async () => {
     active += 1;
     maxActive = Math.max(maxActive, active);
     if (calls.length === 1) {
-      markFirstStarted();
+      firstStarted = true;
       await firstGate;
     } else {
       await new Promise((resolve) => setTimeout(resolve, 15));
@@ -348,7 +345,7 @@ test("EngineReloadScheduler never overlaps two dispose passes", async () => {
   });
   try {
     scheduler.request("lmstudio-catalog");
-    await firstStarted;
+    await waitFor(() => firstStarted, 2000, "first dispose started");
     scheduler.request("subagents-config");
     const forced = scheduler.force("manual-force");
     releaseFirst();
