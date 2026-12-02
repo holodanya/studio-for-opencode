@@ -280,17 +280,22 @@ export interface SyncLocalProvidersOptions {
   force?: boolean;
   /** How long a new catalog must stay identical before it is written (default 20s). */
   stabilityMs?: number;
+  /** How long a removed model id is ignored before pruning (default 10m; 0 = immediate). */
+  removalGraceMs?: number;
 }
 
 let pendingLmStudioSignature: string | null = null;
 let pendingLmStudioSince = 0;
 
+const lmStudioMissingSince = new Map<string, number>();
+
 /**
  * Pure whitelist resolver (unit-tested).
  *
- * The `lms ls` catalog is the stable source of truth, so loading/unloading a
- * model does not change the list. If the CLI is unavailable, fall back to the
- * HTTP catalog and keep the previous whitelist so transient churn never shrinks it.
+ * The `lms ls` catalog is the source of truth for additions, and the previous
+ * whitelist is unioned in so a catalog that transiently omits an id (LM Link
+ * peers) never shrinks the provider. If the CLI is unavailable, fall back to
+ * the HTTP catalog and keep the previous whitelist so churn never shrinks it.
  */
 export function resolveLmStudioWhitelist(input: {
   catalogIds: string[];
@@ -299,7 +304,7 @@ export function resolveLmStudioWhitelist(input: {
   previousWhitelist: string[];
 }): string[] {
   if (input.catalogIds.length > 0) {
-    return uniqueStrings([...input.catalogIds, ...input.loadedIds]);
+    return uniqueStrings([...input.catalogIds, ...input.loadedIds, ...input.previousWhitelist]);
   }
   return uniqueStrings([
     ...input.httpModels,
@@ -315,6 +320,42 @@ function uniqueStrings(values: string[]): string[] {
     if (!value || seen.has(value)) continue;
     seen.add(value);
     out.push(value);
+  }
+  return out;
+}
+
+export function applyRemovalGrace(input: {
+  previousWhitelist: string[];
+  presentIds: string[];
+  missingSince: Map<string, number>;
+  now: number;
+  graceMs: number;
+}): string[] {
+  const present = new Set(input.presentIds);
+  const out: string[] = [];
+  for (const id of input.previousWhitelist) {
+    if (present.has(id)) {
+      out.push(id);
+      input.missingSince.delete(id);
+      continue;
+    }
+    if (input.graceMs <= 0) {
+      input.missingSince.delete(id);
+      continue;
+    }
+    const since = input.missingSince.get(id);
+    if (since === undefined) {
+      input.missingSince.set(id, input.now);
+      out.push(id);
+    } else if (input.now - since < input.graceMs) {
+      out.push(id);
+    } else {
+      input.missingSince.delete(id);
+    }
+  }
+  const previous = new Set(input.previousWhitelist);
+  for (const id of [...input.missingSince.keys()]) {
+    if (!previous.has(id)) input.missingSince.delete(id);
   }
   return out;
 }
@@ -402,13 +443,24 @@ export async function syncLocalProvidersIntoConfig(
     const previous = readPreviousLmStudioState(ocConfig.provider["lmstudio"]);
 
     // Stable source of truth: downloaded chat models (`lms ls`) + anything
-    // currently loaded. Fallback: HTTP catalog + previous whitelist (so a
-    // transient `lms` CLI failure never shrinks the provider).
+    // currently loaded. Removals are graced so LM Link flapping cannot shrink
+    // the provider; if the lms CLI is unavailable, keep the previous list.
+    const presentIds = uniqueStrings([...catalogIds, ...loadedIds, ...lmsHttp.models]);
+    const gracedPrevious =
+      catalogIds.length === 0
+        ? previous.whitelist
+        : applyRemovalGrace({
+            previousWhitelist: previous.whitelist,
+            presentIds,
+            missingSince: lmStudioMissingSince,
+            now: Date.now(),
+            graceMs: opts.removalGraceMs ?? 600_000,
+          });
     const uniqueActive = resolveLmStudioWhitelist({
       catalogIds,
       loadedIds,
       httpModels: lmsHttp.models,
-      previousWhitelist: previous.whitelist,
+      previousWhitelist: gracedPrevious,
     });
 
     // Clean up legacy venice-bridge if present (OpenCode natively supports Venice AI directly)

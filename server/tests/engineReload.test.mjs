@@ -87,6 +87,7 @@ test("EngineReloadScheduler disposes tracked directories instead of the global s
     engineUrl: "http://engine.test",
     isBusy: () => false,
     getDirectories: () => ["C:\\work\\A", "C:\\work\\B", "C:\\work\\A"],
+    postDisposeVerifyMs: 0,
     fetchImpl: mockFetch(calls),
     debounceMs: 1,
     retryMs: 5,
@@ -138,7 +139,7 @@ test("EngineActivityTracker reports busy/retry/idle and never treats an unknown 
     fetchImpl: async () => new Response("{}", { status: 200 }),
     pollIntervalMs: 100000,
   });
-  tracker.markSessionStatus("ses_busy", "busy", "C:/work/Demo");
+  tracker.markSessionStatus("ses_busy", "busy", "C:/Work/Projects/Demo");
   assert.equal(tracker.isBusy(), true);
   assert.deepEqual(tracker.getSnapshot().busySessionIds, ["ses_busy"]);
 
@@ -193,5 +194,179 @@ test("EngineActivityTracker parses /global/event SSE session.status and session.
     } catch {
       // stream already closed by the tracker abort
     }
+  }
+});
+
+test("EngineReloadScheduler never falls back to global dispose when the only directory is excluded", async () => {
+  const calls = [];
+  const scheduler = new EngineReloadScheduler({
+    engineUrl: "http://engine.test",
+    isBusy: () => false,
+    getDirectories: () => ["C:/Work/Projects"],
+    excludeDirectories: ["C:/Work/Projects"],
+    fetchImpl: mockFetch(calls),
+    debounceMs: 1,
+    retryMs: 5,
+    minReloadIntervalMs: 0,
+    settleMs: 0,
+    postDisposeVerifyMs: 0,
+    requestTimeoutMs: 500,
+  });
+  try {
+    scheduler.request("lmstudio-catalog");
+    await waitFor(() => scheduler.getState().reloadCount === 1, 2000, "excluded reload");
+    assert.equal(calls.length, 0, "no HTTP call for an excluded-only directory set");
+    assert.equal(scheduler.getState().verificationCount, 0);
+  } finally {
+    scheduler.stop();
+  }
+});
+
+test("EngineReloadScheduler disposes directories sequentially and skips exclusions", async () => {
+  const calls = [];
+  const scheduler = new EngineReloadScheduler({
+    engineUrl: "http://engine.test",
+    isBusy: () => false,
+    getDirectories: () => ["C:/Work/A", "C:/Work/B", "C:/Work/C"],
+    excludeDirectories: ["c:/work/b/"],
+    fetchImpl: mockFetch(calls),
+    debounceMs: 1,
+    retryMs: 5,
+    minReloadIntervalMs: 0,
+    settleMs: 0,
+    disposeGapMs: 1,
+    postDisposeVerifyMs: 0,
+    requestTimeoutMs: 500,
+  });
+  try {
+    scheduler.request("lmstudio-catalog");
+    await waitFor(() => calls.length === 2, 2000, "two per-directory disposes");
+    assert.deepEqual(
+      calls.map((call) => new URL(call.url).searchParams.get("directory")),
+      ["C:/Work/A", "C:/Work/C"]
+    );
+    assert.equal(calls.some((call) => call.url.endsWith("/global/dispose")), false);
+  } finally {
+    scheduler.stop();
+  }
+});
+
+test("EngineReloadScheduler verifies once after settle when still idle", async () => {
+  const calls = [];
+  const scheduler = new EngineReloadScheduler({
+    engineUrl: "http://engine.test",
+    isBusy: () => false,
+    getDirectories: () => ["C:/Work/A"],
+    fetchImpl: mockFetch(calls),
+    debounceMs: 1,
+    retryMs: 5,
+    minReloadIntervalMs: 0,
+    settleMs: 0,
+    disposeGapMs: 1,
+    postDisposeVerifyMs: 30,
+    requestTimeoutMs: 500,
+  });
+  try {
+    scheduler.request("lmstudio-catalog");
+    await waitFor(() => calls.length === 2, 2000, "dispose plus verification");
+    assert.equal(scheduler.getState().reloadCount, 1);
+    assert.equal(scheduler.getState().verificationCount, 1);
+  } finally {
+    scheduler.stop();
+  }
+});
+
+test("EngineReloadScheduler skips verification when a session becomes active", async () => {
+  let busy = false;
+  const calls = [];
+  const scheduler = new EngineReloadScheduler({
+    engineUrl: "http://engine.test",
+    isBusy: () => busy,
+    getDirectories: () => ["C:/Work/A"],
+    fetchImpl: mockFetch(calls),
+    debounceMs: 1,
+    retryMs: 5,
+    minReloadIntervalMs: 0,
+    settleMs: 0,
+    disposeGapMs: 1,
+    postDisposeVerifyMs: 60,
+    requestTimeoutMs: 500,
+  });
+  try {
+    scheduler.request("lmstudio-catalog");
+    await waitFor(() => calls.length === 1, 2000, "initial dispose");
+    busy = true;
+    await new Promise((resolve) => setTimeout(resolve, 130));
+    assert.equal(calls.length, 1);
+    assert.equal(scheduler.getState().verificationCount, 0);
+  } finally {
+    scheduler.stop();
+  }
+});
+
+test("EngineReloadScheduler never overlaps two dispose passes", async () => {
+  let active = 0;
+  let maxActive = 0;
+  const calls = [];
+  const slowFetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method });
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    active -= 1;
+    return new Response("{}", { status: 200 });
+  };
+  const scheduler = new EngineReloadScheduler({
+    engineUrl: "http://engine.test",
+    isBusy: () => false,
+    getDirectories: () => ["C:/Work/A", "C:/Work/B"],
+    fetchImpl: slowFetch,
+    debounceMs: 1,
+    retryMs: 5,
+    minReloadIntervalMs: 0,
+    settleMs: 0,
+    disposeGapMs: 1,
+    postDisposeVerifyMs: 0,
+    requestTimeoutMs: 500,
+  });
+  try {
+    scheduler.request("lmstudio-catalog");
+    await waitFor(() => calls.length === 1, 2000, "first dispose");
+    scheduler.request("subagents-config");
+    const forced = scheduler.force("manual-force");
+    await forced;
+    assert.equal(maxActive, 1, "dispose passes must never overlap");
+    assert.equal(calls.length, 4, "two serialized passes over two directories");
+  } finally {
+    scheduler.stop();
+  }
+});
+
+test("EngineReloadScheduler.force cancels a pending verification", async () => {
+  const calls = [];
+  const scheduler = new EngineReloadScheduler({
+    engineUrl: "http://engine.test",
+    isBusy: () => false,
+    getDirectories: () => ["C:/Work/A"],
+    fetchImpl: mockFetch(calls),
+    debounceMs: 1,
+    retryMs: 5,
+    minReloadIntervalMs: 0,
+    settleMs: 0,
+    disposeGapMs: 1,
+    postDisposeVerifyMs: 80,
+    requestTimeoutMs: 500,
+  });
+  try {
+    scheduler.request("lmstudio-catalog");
+    await waitFor(() => calls.length === 1, 2000, "initial dispose");
+    const ok = await scheduler.force("manual-force");
+    assert.equal(ok, true);
+    assert.equal(calls.length, 2);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(calls.length, 2, "force must not leave a verification timer behind");
+    assert.equal(scheduler.getState().verificationCount, 0);
+  } finally {
+    scheduler.stop();
   }
 });

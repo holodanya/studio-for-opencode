@@ -36,6 +36,7 @@ import {
 } from "../dist/quotas.js";
 import { createStudioRequestHandler, createTailscaleBindWatcher } from "../dist/index.js";
 import {
+  applyRemovalGrace,
   buildLmStudioProviderConfig,
   resolveLmStudioWhitelist,
   syncLocalProvidersIntoConfig,
@@ -853,6 +854,64 @@ test("LM Studio whitelist resolver never shrinks on load/unload or transient HTT
     }),
     ["a", "b"]
   );
+});
+
+test("LM Studio whitelist resolver unions previous whitelist into the catalog path", () => {
+  assert.deepEqual(
+    resolveLmStudioWhitelist({
+      catalogIds: ["a"],
+      loadedIds: [],
+      httpModels: [],
+      previousWhitelist: ["a", "b"],
+    }),
+    ["a", "b"]
+  );
+});
+
+test("LM Studio whitelist removal grace damps flapping", () => {
+  const missingSince = new Map();
+  const base = {
+    previousWhitelist: ["flappy", "stable"],
+    presentIds: ["stable"],
+    missingSince,
+    graceMs: 60_000,
+  };
+
+  assert.deepEqual(applyRemovalGrace({ ...base, now: 1_000 }), ["flappy", "stable"]);
+  assert.equal(missingSince.get("flappy"), 1_000);
+
+  assert.deepEqual(applyRemovalGrace({ ...base, now: 30_000 }), ["flappy", "stable"]);
+  assert.deepEqual(applyRemovalGrace({ ...base, now: 61_000 }), ["stable"]);
+  assert.equal(missingSince.has("flappy"), false);
+
+  assert.deepEqual(applyRemovalGrace({ ...base, now: 2_000, graceMs: 0 }), ["stable"]);
+
+  const reappeared = new Map([["flappy", 1_000]]);
+  assert.deepEqual(
+    applyRemovalGrace({
+      previousWhitelist: ["flappy"],
+      presentIds: ["flappy"],
+      missingSince: reappeared,
+      now: 2_000,
+      graceMs: 60_000,
+    }),
+    ["flappy"]
+  );
+  assert.equal(reappeared.has("flappy"), false);
+
+  const stale = new Map([
+    ["gone", 1_000],
+    ["flappy", 1_000],
+  ]);
+  applyRemovalGrace({
+    previousWhitelist: ["flappy"],
+    presentIds: ["flappy"],
+    missingSince: stale,
+    now: 2_000,
+    graceMs: 60_000,
+  });
+  assert.equal(stale.has("gone"), false);
+  assert.equal(stale.has("flappy"), false);
 });
 
 test("sanitize-output plugin strips NUL bytes from tool outputs and outgoing chat messages", async () => {
