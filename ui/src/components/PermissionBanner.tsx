@@ -11,6 +11,8 @@ interface PermissionBannerProps {
   onSaveProjectAllowRule?: (perm: OcPermissionRequest, pattern: string) => Promise<void>;
   onReplyQuestion: (id: string, answers: string[][]) => Promise<void>;
   onRejectQuestion: (id: string) => Promise<void>;
+  /** childSessionId -> "agent: description" for requests raised by subagents. */
+  sourceLabels?: Record<string, string>;
 }
 
 export const PermissionBanner: React.FC<PermissionBannerProps> = ({
@@ -21,6 +23,7 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({
   onSaveProjectAllowRule,
   onReplyQuestion,
   onRejectQuestion,
+  sourceLabels,
 }) => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [questionDrafts, setQuestionDrafts] = useState<Record<string, Record<number, string[]>>>({});
@@ -65,6 +68,15 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({
                   <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
                     {perm.permission}
                   </span>
+                  {sourceLabels?.[perm.sessionID] && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-[#5b8cff]/12 text-[#9cb9ff] border border-[#5b8cff]/30 max-w-[320px] truncate"
+                      title={`Requested by subagent ${sourceLabels[perm.sessionID]}`}
+                    >
+                      <Bot className="w-3 h-3 shrink-0" />
+                      {sourceLabels[perm.sessionID]}
+                    </span>
+                  )}
                   {isReviewing && (
                     <span className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[#5b8cff]/15 text-[#9cb9ff] border border-[#5b8cff]/30">
                       <Loader2 className="w-3 h-3 animate-spin" />
@@ -126,11 +138,25 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({
                     onClick={async () => {
                       setBusyId(perm.id);
                       try {
+                        // "Always" must survive new sessions/subagents: the engine's own
+                        // approval is session-scoped, so also persist a project allow rule
+                        // (Studio auto-replies future matching requests from any subagent).
+                        if (onSaveProjectAllowRule && perm.patterns.length > 0) {
+                          await onSaveProjectAllowRule(
+                            perm,
+                            suggestClientPermissionPattern(perm.permission, perm.patterns)
+                          );
+                        }
                         await onReplyPermission(perm.id, "always");
                       } finally {
                         setBusyId(null);
                       }
                     }}
+                    title={
+                      onSaveProjectAllowRule && perm.patterns.length > 0
+                        ? `Allow now and remember for this project (all sessions & subagents): ${perm.permission}(${suggestClientPermissionPattern(perm.permission, perm.patterns)})`
+                        : "Allow for this session"
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />

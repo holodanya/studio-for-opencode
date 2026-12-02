@@ -2,15 +2,37 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http, { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   buildSetSessionCookieHeader,
   isAuthorizedRequest,
 } from "./auth.js";
-import { detectTailscaleIpv4, loadStudioConfig, readJsonSafe, StudioConfig, writeJsonAtomic } from "./config.js";
+import {
+  detectTailscaleIpv4,
+  loadStudioConfig,
+  readJsonSafe,
+  readJsonStrict,
+  StudioConfig,
+  writeJsonAtomic,
+} from "./config.js";
 import { EngineManager } from "./engine.js";
 import { EngineActivityTracker } from "./engineActivity.js";
+import { SessionTrustApprover, normalizeTrustMode, type TrustModeValue } from "./sessionTrust.js";
 import { EngineReloadScheduler } from "./engineReload.js";
+import {
+  addGoPoolKey,
+  clearGoPoolCooldowns,
+  configureGoPool,
+  ensureGoPoolSeeded,
+  getGoPoolStatus,
+  maskGoKey,
+  pickGoPoolKey,
+  preferGoPoolKey,
+  refreshGoPoolQuotas,
+  removeGoPoolKey,
+  setGoPoolEnabled,
+} from "./opencodeGoPool.js";
+import { proxyOpenCodeGo } from "./opencodeGoProxy.js";
 import {
   createWorkspaceProject,
   getProjectGitDiff,
@@ -192,6 +214,28 @@ function stripTokenQuery(url: URL): string {
   return s ? `?${s}` : "";
 }
 
+/** Reads per-chat trust modes from session-prefs.json (re-read only when the file changes). */
+function createSessionTrustLookup(cfg: StudioConfig): (sessionId: string) => TrustModeValue | undefined {
+  const prefsPath = path.join(cfg.stateDir || path.join(cfg.rootDir, "state"), "session-prefs.json");
+  let cachedMtime = -1;
+  let cache: Record<string, { trustMode?: unknown }> = {};
+  return (sessionId: string) => {
+    try {
+      const mtime = fs.statSync(prefsPath).mtimeMs;
+      if (mtime !== cachedMtime) {
+        const store = readJsonSafe<{ sessions?: Record<string, { trustMode?: unknown }> }>(prefsPath, {
+          sessions: {},
+        });
+        cache = store.sessions && typeof store.sessions === "object" ? store.sessions : {};
+        cachedMtime = mtime;
+      }
+    } catch {
+      return undefined;
+    }
+    return normalizeTrustMode(cache[sessionId]?.trustMode);
+  };
+}
+
 export interface StudioRuntimeDeps {
   activity?: EngineActivityTracker;
   reload?: EngineReloadScheduler;
@@ -256,6 +300,23 @@ export function createStudioRequestHandler(
       }
       const subPath = pathname.slice("/api/lms-compat/v1".length) || "/";
       await proxyLmStudioCompat(req, res, subPath + url.search);
+      return;
+    }
+
+    // Local OpenCode Go key-pool proxy (loopback only, before Studio auth).
+    // The engine sends its provider key here; the proxy replaces it with the
+    // first healthy pooled subscription and fails over on quota errors.
+    if (pathname.startsWith("/api/opencode-go/")) {
+      const normalizedIp = (clientIp || "").replace(/^::ffff:/, "");
+      if (normalizedIp !== "127.0.0.1" && normalizedIp !== "::1") {
+        sendJson(res, 403, { error: "OpenCode Go pool proxy is loopback-only" });
+        return;
+      }
+      await proxyOpenCodeGo(
+        req,
+        res,
+        pathname.slice("/api/opencode-go".length) + url.search
+      );
       return;
     }
 
@@ -418,6 +479,138 @@ export function createStudioRequestHandler(
             activity: activity.getSnapshot(),
             reload: reload.getState(),
           });
+          return;
+        }
+
+        // === OpenCode Go key pool (multi-subscription failover) ===
+        if (pathname === "/api/studio/opencode-go/pool" && req.method === "GET") {
+          sendJson(res, 200, {
+            ok: true,
+            pool: getGoPoolStatus(),
+            reload: reload.getState(),
+          });
+          return;
+        }
+
+        if (pathname === "/api/studio/opencode-go/pool/refresh" && req.method === "POST") {
+          await refreshGoPoolQuotas(true);
+          sendJson(res, 200, {
+            ok: true,
+            pool: getGoPoolStatus(),
+            reload: reload.getState(),
+          });
+          return;
+        }
+
+        if (
+          pathname === "/api/studio/opencode-go/pool/clear-cooldowns" &&
+          req.method === "POST"
+        ) {
+          clearGoPoolCooldowns();
+          sendJson(res, 200, {
+            ok: true,
+            pool: getGoPoolStatus(),
+            reload: reload.getState(),
+          });
+          return;
+        }
+
+        if (pathname === "/api/studio/opencode-go/pool/keys" && req.method === "POST") {
+          const body = await readJsonBody<{ label?: string; key?: string }>(req);
+          try {
+            const before = getGoPoolStatus().keys.length;
+            const pool = addGoPoolKey(String(body.label || ""), String(body.key || ""));
+            if (before === 0) {
+              const first = pool.keys[0];
+              if (first) {
+                await fetch(`${engine.engineUrl}/auth/opencode-go`, {
+                  method: "PUT",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ type: "api", key: first.key }),
+                }).catch(() => {});
+                reload.request("opencode-go-auth");
+              }
+            }
+            if (pool.keys.length >= 2 && pool.enabled) {
+              reload.request("opencode-go-pool-enabled");
+            }
+            sendJson(res, 200, {
+              ok: true,
+              pool: getGoPoolStatus(),
+              reload: reload.getState(),
+            });
+          } catch (err) {
+            sendJson(res, 400, {
+              error: err instanceof Error ? err.message : "Failed to add OpenCode Go key",
+            });
+          }
+          return;
+        }
+
+        if (
+          pathname.startsWith("/api/studio/opencode-go/pool/keys/") &&
+          pathname.endsWith("/prefer") &&
+          req.method === "POST"
+        ) {
+          const prefix = "/api/studio/opencode-go/pool/keys/";
+          const id = decodeURIComponent(pathname.slice(prefix.length, -"/prefer".length));
+          try {
+            preferGoPoolKey(id);
+            sendJson(res, 200, {
+              ok: true,
+              pool: getGoPoolStatus(),
+              reload: reload.getState(),
+            });
+          } catch (err) {
+            sendJson(res, 400, {
+              error: err instanceof Error ? err.message : "Failed to reorder OpenCode Go keys",
+            });
+          }
+          return;
+        }
+
+        if (
+          pathname.startsWith("/api/studio/opencode-go/pool/keys/") &&
+          req.method === "DELETE"
+        ) {
+          const prefix = "/api/studio/opencode-go/pool/keys/";
+          const id = decodeURIComponent(pathname.slice(prefix.length));
+          try {
+            const wasEnabled = getGoPoolStatus().enabled;
+            const pool = removeGoPoolKey(id);
+            if (wasEnabled && !pool.enabled) {
+              reload.request("opencode-go-pool-disabled");
+            }
+            sendJson(res, 200, {
+              ok: true,
+              pool: getGoPoolStatus(),
+              reload: reload.getState(),
+            });
+          } catch (err) {
+            sendJson(res, 400, {
+              error: err instanceof Error ? err.message : "Failed to remove OpenCode Go key",
+            });
+          }
+          return;
+        }
+
+        if (pathname === "/api/studio/opencode-go/pool/enabled" && req.method === "PUT") {
+          const body = await readJsonBody<{ enabled?: boolean }>(req);
+          try {
+            const pool = setGoPoolEnabled(body.enabled === true);
+            reload.request(
+              pool.enabled ? "opencode-go-pool-enabled" : "opencode-go-pool-disabled"
+            );
+            sendJson(res, 200, {
+              ok: true,
+              pool: getGoPoolStatus(),
+              reload: reload.getState(),
+            });
+          } catch (err) {
+            sendJson(res, 400, {
+              error: err instanceof Error ? err.message : "Failed to toggle OpenCode Go pool",
+            });
+          }
           return;
         }
 
@@ -704,7 +897,18 @@ export function createStudioRequestHandler(
 
         if (pathname === "/api/studio/quotas" && req.method === "GET") {
           const force = url.searchParams.get("force") === "1";
-          const data = await collectQuotas(cfg, force);
+          const poolStatus = getGoPoolStatus();
+          const activeGoKey = poolStatus.enabled ? pickGoPoolKey() : null;
+          const data = await collectQuotas(cfg, force, {
+            opencodeGo: activeGoKey
+              ? {
+                  id: activeGoKey.id,
+                  label: activeGoKey.label,
+                  maskedKey: maskGoKey(activeGoKey.key),
+                  key: activeGoKey.key,
+                }
+              : null,
+          });
           sendJson(res, 200, data);
           return;
         }
@@ -815,6 +1019,7 @@ export function createStudioRequestHandler(
             model?: unknown;
             reasoningEffort?: unknown;
             agent?: unknown;
+            trustMode?: unknown;
             autoCompact?: unknown;
             autoCompactByModel?: unknown;
           }>(req);
@@ -833,6 +1038,7 @@ export function createStudioRequestHandler(
                 model?: { providerID: string; modelID: string } | null;
                 reasoningEffort?: string;
                 agent?: string;
+                trustMode?: TrustModeValue;
                 autoCompact?: { enabled: boolean; thresholdPct: number };
                 autoCompactByModel?: Record<string, { enabled: boolean; thresholdPct: number }>;
                 updatedAt: number;
@@ -860,6 +1066,10 @@ export function createStudioRequestHandler(
           }
           if (typeof body.agent === "string" && body.agent.trim()) {
             next.agent = body.agent.trim().slice(0, 60);
+          }
+          {
+            const tm = normalizeTrustMode(body.trustMode);
+            if (tm) next.trustMode = tm;
           }
           if (body.autoCompact && typeof body.autoCompact === "object") {
             const ac = body.autoCompact as { enabled?: unknown; thresholdPct?: unknown };
@@ -1427,6 +1637,31 @@ export function createTailscaleBindWatcher(
   };
 }
 
+function ensureGoPoolPluginRegistered(cfg: StudioConfig): void {
+  try {
+    const loaded = readJsonStrict<Record<string, unknown>>(cfg.opencodeConfigPath);
+    if (!loaded.ok) return;
+    const config = loaded.data;
+    const plugin = Array.isArray(config.plugin) ? [...config.plugin] : [];
+    const pluginUrl = pathToFileURL(
+      path.join(cfg.rootDir, "plugins", "opencode-go-pool.js")
+    ).href;
+    if (
+      plugin.some(
+        (entry) => typeof entry === "string" && entry.includes("opencode-go-pool")
+      )
+    ) {
+      return;
+    }
+    plugin.push(pluginUrl);
+    config.plugin = plugin;
+    writeJsonAtomic(cfg.opencodeConfigPath, config);
+    console.log(`[OpenCode-Studio] Registered go-pool plugin: ${pluginUrl}`);
+  } catch {
+    // non-fatal: the pool falls back to the direct provider until the config is writable
+  }
+}
+
 function createEngineEventLogger(cfg: StudioConfig): (line: string) => void {
   const logDir = path.join(cfg.rootDir, "logs");
   const logPath = path.join(logDir, "studio-engine-events.log");
@@ -1459,19 +1694,38 @@ async function main(): Promise<void> {
 
   // Sync local LM Studio / Bridge AI models into config before engine boot
   await syncLocalProvidersIntoConfig(cfg, { force: true }).catch(() => {});
+  ensureGoPoolPluginRegistered(cfg);
+  configureGoPool(cfg.stateDir);
+  ensureGoPoolSeeded();
   await engine.start();
 
   const logLine = createEngineEventLogger(cfg);
-  const activity = new EngineActivityTracker({ engineUrl: engine.engineUrl, log: logLine });
+  const trustApprover = new SessionTrustApprover({
+    engineUrl: engine.engineUrl,
+    getTrustMode: createSessionTrustLookup(cfg),
+    log: logLine,
+  });
+  const activity = new EngineActivityTracker({
+    engineUrl: engine.engineUrl,
+    log: logLine,
+    onEvent: (evt, dir) => trustApprover.handleEvent(evt, dir),
+  });
   const reload = new EngineReloadScheduler({
     engineUrl: engine.engineUrl,
     isBusy: () => activity.isBusy(),
     getLastEventAt: () => activity.getLastEventAt(),
     getDirectories: () => activity.getSnapshot().directories,
+    excludeDirectories: [cfg.projectsRoot],
     log: logLine,
   });
   activity.start();
   activity.registerDirectory(cfg.projectsRoot);
+
+  const goPoolTimer = setInterval(() => {
+    void refreshGoPoolQuotas().catch(() => {});
+  }, 60_000);
+  goPoolTimer.unref();
+  void refreshGoPoolQuotas(true).catch(() => {});
 
   const handler = createStudioRequestHandler(cfg, engine, { activity, reload, log: logLine });
   const localServer = http.createServer((req, res) => {
@@ -1527,6 +1781,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     console.log("\n[Studio] Shutting down...");
     clearInterval(lmsWatcher);
+    clearInterval(goPoolTimer);
     activity.stop();
     reload.stop();
     tailscaleWatcher?.stop();

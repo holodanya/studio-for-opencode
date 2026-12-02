@@ -40,7 +40,11 @@ import {
   updateQueuedPrompt,
 } from "../lib/promptQueue";
 import { useSessionEvents } from "../hooks/useSessionEvents";
-import { applySubagentLiveEvent } from "../lib/subagentTelemetry";
+import {
+  applySubagentLiveEvent,
+  buildBackgroundCancelNotice,
+  collectChildSessionLabels,
+} from "../lib/subagentTelemetry";
 import {
   loadWatchdogMode,
   nextWatchdogMode,
@@ -74,6 +78,7 @@ import {
   TrustMode,
 } from "../lib/types";
 import { ModelPicker } from "./ModelPicker";
+import { ChatModeControls } from "./ChatModeControls";
 import { ContextReasoningPill } from "./ContextReasoningPill";
 import { TargetPicker } from "./TargetPicker";
 import { PaneTabBar } from "./PaneTabBar";
@@ -82,6 +87,13 @@ import { Composer, ComposerAttachment, ComposerHandle } from "./Composer";
 
 const STORAGE_SPLIT_MODEL = "ocs.splitModel";
 const STORAGE_SPLIT_EFFORT = "ocs.splitEffort";
+const STORAGE_SPLIT_AGENT = "ocs.splitAgent";
+const STORAGE_SPLIT_TRUST = "ocs.splitTrustMode";
+
+function readStoredTrust(key: string): TrustMode | null {
+  const v = localStorage.getItem(key);
+  return v === "ask" || v === "auto-review" || v === "full-access" ? v : null;
+}
 
 export interface SplitPaneTarget {
   machine: MachineTarget;
@@ -119,7 +131,8 @@ interface SplitPaneProps {
   defaultModel: SelectedModel | null;
   defaultAgent: string;
   agents?: OcAgent[];
-  trustMode: TrustMode;
+  /** Trust mode for chats that have none stored yet (this pane keeps its own afterwards). */
+  defaultTrustMode: TrustMode;
   autoReviewRejectMode?: AutoReviewRejectMode;
   mcpCount: number;
   skills: SkillEntry[];
@@ -158,7 +171,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   defaultModel,
   defaultAgent,
   agents,
-  trustMode,
+  defaultTrustMode,
   autoReviewRejectMode = "auto-reject",
   mcpCount,
   skills,
@@ -184,6 +197,13 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   });
   const [reasoningEffort, setReasoningEffort] = useState<string>(
     () => localStorage.getItem(STORAGE_SPLIT_EFFORT) || "auto"
+  );
+  // Per-chat agent mode & trust mode (independent from the left pane)
+  const [paneAgent, setPaneAgent] = useState<string>(
+    () => localStorage.getItem(STORAGE_SPLIT_AGENT) || defaultAgent || "orchestrator"
+  );
+  const [trustMode, setTrustMode] = useState<TrustMode>(
+    () => readStoredTrust(STORAGE_SPLIT_TRUST) || defaultTrustMode
   );
   const [localAutoCompactByModel, setLocalAutoCompactByModel] = useState<AutoCompactByModelMap>(
     () => loadAutoCompactByModel()
@@ -618,7 +638,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
             directory,
             sessionId: targetSid,
             model: selectedModel,
-            agent: defaultAgent,
+            agent: paneAgent,
             variant: safeVariant,
           };
           await oc.abortSession(directory, targetSid).catch(() => {});
@@ -656,7 +676,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         setCompactingState((cur) => (cur?.sessionId === targetSid ? null : cur));
       }
     },
-    [machine, directory, sessionId, selectedModel, defaultAgent, reasoningEffort, catalog, contextUsed, showToast]
+    [machine, directory, sessionId, selectedModel, paneAgent, reasoningEffort, catalog, contextUsed, showToast]
   );
 
   const isPaneCompactingNow = Boolean(compactingState && compactingState.sessionId === sessionId);
@@ -730,6 +750,8 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       partial: {
         model?: SelectedModel | null;
         reasoningEffort?: string;
+        agent?: string;
+        trustMode?: TrustMode;
         autoCompact?: AutoCompactSettings;
         autoCompactByModel?: AutoCompactByModelMap;
       }
@@ -796,6 +818,17 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
             );
           }
         }
+        if (prefs.agent) {
+          const list = agents || [];
+          if (list.length === 0 || list.some((a) => a.name === prefs.agent && a.mode !== "subagent")) {
+            setPaneAgent(prefs.agent);
+          }
+        }
+        if (prefs.trustMode) {
+          setTrustMode(prefs.trustMode);
+        } else {
+          persistPanePrefs(sid, { trustMode: trustModeRef.current });
+        }
         if (prefs.autoCompactByModel && typeof prefs.autoCompactByModel === "object") {
           setSessionAutoCompactByModel(sanitizeAutoCompactMap(prefs.autoCompactByModel));
         }
@@ -823,7 +856,57 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       window.removeEventListener("focus", onFocus);
       clearInterval(id);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [machine, sessionId]);
+
+  const handleSelectPaneAgent = useCallback(
+    (name: string) => {
+      setPaneAgent(name);
+      localStorage.setItem(STORAGE_SPLIT_AGENT, name);
+      persistPanePrefs(sessionId, { agent: name });
+    },
+    [persistPanePrefs, sessionId]
+  );
+
+  const handleChangePaneTrust = useCallback(
+    (mode: TrustMode) => {
+      setTrustMode(mode);
+      trustModeRef.current = mode;
+      localStorage.setItem(STORAGE_SPLIT_TRUST, mode);
+      persistPanePrefs(sessionId, { trustMode: mode });
+      if (directory && mode === "full-access" && permissions.length > 0) {
+        for (const p of permissions) {
+          manuallyRepliedPermIdsRef.current.add(p.id);
+          void getOcApi(machine).replyPermission(directory, p.id, "once").catch(() => {});
+        }
+        setPermissions([]);
+        setPermissionReviews({});
+      } else if (directory && mode === "auto-review" && permissions.length > 0) {
+        for (const p of permissions) void handleAutoReviewPermission(machine, directory, p);
+      }
+      showToast(
+        mode === "full-access"
+          ? "Right chat: Full Access (this chat only)"
+          : mode === "auto-review"
+            ? "Right chat: Auto-Review"
+            : "Right chat: Ask"
+      );
+    },
+    [persistPanePrefs, sessionId, directory, machine, permissions, handleAutoReviewPermission, showToast]
+  );
+
+  // Shift+Tab toggles Plan <-> Orchestrator for this pane while it is focused
+  useEffect(() => {
+    if (!focused) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((e.target as HTMLElement | null)?.tagName === "SELECT") return;
+      e.preventDefault();
+      handleSelectPaneAgent(paneAgent === "plan" ? "orchestrator" : "plan");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focused, paneAgent, handleSelectPaneAgent]);
 
   const paneRunSettings = useMemo(() => extractSessionRunSettings(messages), [messages]);
 
@@ -859,8 +942,14 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         setReasoningEffort("auto");
       }
     }
+    if (paneRunSettings.agent) {
+      const list = agents || [];
+      if (list.length === 0 || list.some((a) => a.name === paneRunSettings.agent && a.mode !== "subagent")) {
+        setPaneAgent(paneRunSettings.agent);
+      }
+    }
     lastSyncedSessionMsgRef.current = msgKey;
-  }, [sessionId, catalog, paneRunSettings, messages, selectedModel, reasoningEffort]);
+  }, [sessionId, catalog, paneRunSettings, messages, selectedModel, reasoningEffort, agents]);
 
   const handleSend = useCallback(
     async (
@@ -915,11 +1004,13 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         persistPanePrefs(sid, {
           model: selectedModel,
           reasoningEffort,
+          agent: paneAgent,
+          trustMode,
           ...(sendModelKey ? { autoCompactByModel: { [sendModelKey]: autoCompact } } : {}),
         });
         await oc.sendPromptAsync(directory, sid, {
           model: selectedModel || undefined,
-          agent: defaultAgent || undefined,
+          agent: paneAgent || undefined,
           variant: safeVariant,
           parts,
         });
@@ -934,7 +1025,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       sessionId,
       trustMode,
       selectedModel,
-      defaultAgent,
+      paneAgent,
       reasoningEffort,
       autoCompact,
       catalog,
@@ -978,13 +1069,23 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
     [machine, directory, sessionId, handleSend, showToast]
   );
 
+  const childSessionIds = useMemo(
+    () => new Set(Object.keys(collectChildSessionLabels(messages))),
+    [messages]
+  );
   const activePermissions = useMemo(
-    () => permissions.filter((p) => !sessionId || p.sessionID === sessionId),
-    [permissions, sessionId]
+    () =>
+      permissions.filter(
+        (p) => !sessionId || p.sessionID === sessionId || childSessionIds.has(p.sessionID)
+      ),
+    [permissions, sessionId, childSessionIds]
   );
   const activeQuestions = useMemo(
-    () => questions.filter((q) => !sessionId || q.sessionID === sessionId),
-    [questions, sessionId]
+    () =>
+      questions.filter(
+        (q) => !sessionId || q.sessionID === sessionId || childSessionIds.has(q.sessionID)
+      ),
+    [questions, sessionId, childSessionIds]
   );
 
   const paneQueueKey = makeQueueKey(machine, sessionId);
@@ -1172,6 +1273,13 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
             }`}
             title={focused ? "Focused pane (sidebar clicks open here)" : "Click pane to focus"}
           />
+          <ChatModeControls
+            agents={agents || []}
+            agent={paneAgent}
+            onSelectAgent={handleSelectPaneAgent}
+            trustMode={trustMode}
+            onChangeTrustMode={handleChangePaneTrust}
+          />
           <ModelPicker
             catalog={catalog}
             selected={selectedModel}
@@ -1335,6 +1443,18 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           void getOcApi(machine)
             .abortSession(directory, childSessionId)
             .then(() => {
+              // Background child: the engine sends no notice on cancel — wake the orchestrator ourselves.
+              const notice = buildBackgroundCancelNotice(messages, childSessionId, reason);
+              if (notice) {
+                void getOcApi(machine)
+                  .sendPromptAsync(directory, notice.parentSessionId, {
+                    agent: notice.agent,
+                    model: notice.model,
+                    variant: notice.variant,
+                    parts: [{ type: "text", text: notice.text, synthetic: true }],
+                  })
+                  .catch(() => {});
+              }
               showToast(
                 reason
                   ? `Watchdog stopped subagent: ${reason}`

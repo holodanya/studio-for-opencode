@@ -36,15 +36,18 @@ export function getAgentPromptToolsOverride(
  * Session-level permission rules for POST /session.
  *
  * IMPORTANT: In OpenCode 1.19.6, session-level permissions are appended AFTER
- * agent-level permissions (last-rule-wins). Sending `{ permission: "*", action: "allow" }`
- * on `full-access` clobbers `orchestrator` and `plan` agent `deny` rules!
- * Instead, `full-access` relies on global `PATCH /config` (`buildPermissionConfig`),
- * which merges BEFORE agent-specific `deny` rules.
+ * agent-level permissions (last-rule-wins), so we never send a wildcard `* allow`.
+ *
+ * Trust mode is PER CHAT: every chat (Full Access included) is created with the same
+ * "ask" baseline for edit/bash/external_directory. Full Access is then granted only to
+ * that chat (and its subagent children) by the gateway's SessionTrustApprover, which
+ * auto-replies to its permission requests. The old global `PATCH /config` approach wrote
+ * `<project>/config.json` and leaked Full Access into every other chat of the project.
  */
 export function buildSessionCreatePermissions(
   mode?: TrustMode
 ): Array<{ permission: string; pattern: string; action: "allow" | "ask" | "deny" }> | undefined {
-  if (!mode || mode === "full-access") return undefined;
+  if (!mode) return undefined;
   return [
     { permission: "read", pattern: "*", action: "allow" },
     { permission: "glob", pattern: "*", action: "allow" },

@@ -31,6 +31,8 @@ export interface EngineActivityTrackerOptions {
   reconnectMs?: number;
   /** Maximum number of directories polled per tick (default 8). */
   maxPollDirectories?: number;
+  /** Extra listener for every engine event (e.g. per-chat Full Access approver). */
+  onEvent?: (evt: Record<string, unknown>, directory?: string) => void;
 }
 
 interface TrackedSession {
@@ -72,6 +74,7 @@ export class EngineActivityTracker {
   private readonly pollIntervalMs: number;
   private readonly reconnectMs: number;
   private readonly maxPollDirectories: number;
+  private readonly onEvent?: (evt: Record<string, unknown>, directory?: string) => void;
 
   private readonly sessions = new Map<string, TrackedSession>();
   private readonly directories = new Set<string>();
@@ -91,6 +94,7 @@ export class EngineActivityTracker {
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.reconnectMs = options.reconnectMs ?? DEFAULT_RECONNECT_MS;
     this.maxPollDirectories = options.maxPollDirectories ?? DEFAULT_MAX_POLL_DIRS;
+    this.onEvent = options.onEvent;
   }
 
   start(): void {
@@ -299,6 +303,15 @@ export class EngineActivityTracker {
             ? (parsed.payload as Record<string, unknown>)
             : parsed;
         this.handleEvent(evt);
+        if (this.onEvent) {
+          const dir =
+            parsed && typeof parsed.directory === "string" ? (parsed.directory as string) : undefined;
+          try {
+            this.onEvent(evt, dir);
+          } catch {
+            // listener errors must never break the stream
+          }
+        }
       } catch {
         // Ignore malformed frames; the stream is best-effort.
       }

@@ -47,7 +47,11 @@ import {
   updateQueuedPrompt,
 } from "./lib/promptQueue";
 import { useSessionEvents } from "./hooks/useSessionEvents";
-import { applySubagentLiveEvent } from "./lib/subagentTelemetry";
+import {
+  applySubagentLiveEvent,
+  buildBackgroundCancelNotice,
+  collectChildSessionLabels,
+} from "./lib/subagentTelemetry";
 import {
   loadWatchdogMode,
   nextWatchdogMode,
@@ -127,6 +131,7 @@ import {
 import { filterMessagesForSession, sharedMessageCache } from "./lib/messageCache";
 import { machineDirKey, Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { ChatModeControls } from "./components/ChatModeControls";
 import { ModelPicker } from "./components/ModelPicker";
 import { ContextReasoningPill } from "./components/ContextReasoningPill";
 import { TargetPicker } from "./components/TargetPicker";
@@ -1155,10 +1160,16 @@ export default function App() {
       localStorage.setItem(STORAGE_TRUST, mode);
       const dir = activeDirRef.current;
       const machine = activeMachineRef.current;
-      if (dir) {
-        await getOcApi(machine)
-          .updatePermissionConfig(dir, mode)
+      // Per-chat trust: stored in this chat's session prefs; the gateway auto-approves
+      // Full Access for this chat only (no project-wide PATCH /config anymore).
+      const trustSid = activeSessionIdRef.current;
+      if (trustSid) {
+        lastPrefsUpdatedAtRef.current = Math.max(lastPrefsUpdatedAtRef.current, Date.now() + 500);
+        void getStudioApi(machine)
+          .saveSessionPrefs({ sessionId: trustSid, trustMode: mode })
           .catch(() => {});
+      }
+      if (dir) {
         // If switching to Full Access while pending permissions exist, auto-approve them
         if (mode === "full-access" && permissions.length > 0) {
           for (const p of permissions) {
@@ -1696,6 +1707,7 @@ export default function App() {
         model?: SelectedModel | null;
         reasoningEffort?: string;
         agent?: string;
+        trustMode?: TrustMode;
         autoCompact?: AutoCompactSettings;
         autoCompactByModel?: AutoCompactByModelMap;
       },
@@ -1868,6 +1880,7 @@ export default function App() {
             model: selectedModel,
             reasoningEffort,
             agent: effectiveAgent,
+            trustMode: trustModeRef.current,
             ...(sendModelKey ? { autoCompactByModel: { [sendModelKey]: autoCompact } } : {}),
           },
           machine
@@ -1935,6 +1948,7 @@ export default function App() {
       if (e.key === "Tab" && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag !== "SELECT") {
+          if (splitOpen && focusedPane === "secondary") return; // right pane handles its own
           e.preventDefault();
           const next = selectedAgent === "plan" ? "orchestrator" : "plan";
           handleSelectAgent(next);
@@ -1948,7 +1962,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onPlanToggle);
     return () => window.removeEventListener("keydown", onPlanToggle);
-  }, [selectedAgent, handleSelectAgent, showToast]);
+  }, [selectedAgent, handleSelectAgent, showToast, splitOpen, focusedPane]);
 
   // Load session todo checklist whenever active session changes
   useEffect(() => {
@@ -2200,13 +2214,25 @@ export default function App() {
     };
   }, [isBusy, activeSessionId, activeDirectory, activeMachine]);
 
+  // Subagent (child session) requests belong to the parent chat: a background
+  // worker blocked on `ask` would otherwise hang invisibly until the Watchdog.
+  const activeChildSessionIds = useMemo(
+    () => new Set(Object.keys(collectChildSessionLabels(messages))),
+    [messages]
+  );
   const activePermissions = useMemo(
-    () => permissions.filter((p) => !activeSessionId || p.sessionID === activeSessionId),
-    [permissions, activeSessionId]
+    () =>
+      permissions.filter(
+        (p) => !activeSessionId || p.sessionID === activeSessionId || activeChildSessionIds.has(p.sessionID)
+      ),
+    [permissions, activeSessionId, activeChildSessionIds]
   );
   const activeQuestions = useMemo(
-    () => questions.filter((q) => !activeSessionId || q.sessionID === activeSessionId),
-    [questions, activeSessionId]
+    () =>
+      questions.filter(
+        (q) => !activeSessionId || q.sessionID === activeSessionId || activeChildSessionIds.has(q.sessionID)
+      ),
+    [questions, activeSessionId, activeChildSessionIds]
   );
 
   const activeSession = useMemo(() => {
@@ -2507,6 +2533,12 @@ export default function App() {
           ) {
             setSelectedAgent(prefs.agent);
           }
+        }
+        if (prefs.trustMode) {
+          setTrustMode(prefs.trustMode);
+        } else if (prefs.sessionId === activeSessionIdRef.current) {
+          // Legacy chat without its own trust mode: pin the pane's current one to it
+          persistSessionPrefs(sid, { trustMode: trustModeRef.current }, machine);
         }
         if (prefs.autoCompactByModel && typeof prefs.autoCompactByModel === "object") {
           setSessionAutoCompactByModel(sanitizeAutoCompactMap(prefs.autoCompactByModel));
@@ -3461,6 +3493,13 @@ export default function App() {
                         : "Click pane to focus"
                     }
                   />
+                  <ChatModeControls
+                    agents={agents}
+                    agent={selectedAgent}
+                    onSelectAgent={handleSelectAgent}
+                    trustMode={trustMode}
+                    onChangeTrustMode={(m) => void handleChangeTrustMode(m)}
+                  />
                   <ModelPicker
                     catalog={catalog}
                     selected={selectedModel}
@@ -3619,6 +3658,18 @@ export default function App() {
             void getOcApi(activeMachine)
               .abortSession(activeDirectory, childSessionId)
               .then(() => {
+                // Background child: the engine sends no notice on cancel — wake the orchestrator ourselves.
+                const notice = buildBackgroundCancelNotice(messagesRef.current, childSessionId, reason);
+                if (notice) {
+                  void getOcApi(activeMachine)
+                    .sendPromptAsync(activeDirectory, notice.parentSessionId, {
+                      agent: notice.agent,
+                      model: notice.model,
+                      variant: notice.variant,
+                      parts: [{ type: "text", text: notice.text, synthetic: true }],
+                    })
+                    .catch(() => {});
+                }
                 showToast(
                   reason
                     ? `Watchdog stopped subagent: ${reason}`
@@ -3831,7 +3882,7 @@ export default function App() {
                   defaultModel={selectedModel}
                   defaultAgent={selectedAgent}
                   agents={agents}
-                  trustMode={trustMode}
+                  defaultTrustMode={trustMode}
                   autoReviewRejectMode={autoReviewRejectMode}
                   mcpCount={connectedMcpCount}
                   skills={skills}

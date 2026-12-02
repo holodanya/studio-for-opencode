@@ -364,8 +364,8 @@ export const TargetPicker: React.FC<TargetPickerProps> = ({
         title={`Device & workspace: ${activeMachineLabel} / ${activeProject ? activeProject.name : "General Chat (No folder)"} — click to change`}
         className={
           compact
-            ? "hidden @[560px]:flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#131720] hover:bg-[#192030] border border-[#202737] hover:border-[#34405c] text-[11px] max-w-[155px] min-w-0 transition-colors cursor-pointer"
-            : "hidden @[900px]:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#131722] hover:bg-[#1a2132] border border-[#232b3d] hover:border-[#34405c] text-[12px] max-w-[165px] @[1160px]:max-w-[250px] min-w-0 transition-colors cursor-pointer"
+            ? "hidden @[700px]:flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#131720] hover:bg-[#192030] border border-[#202737] hover:border-[#34405c] text-[11px] max-w-[155px] min-w-0 transition-colors cursor-pointer"
+            : "hidden @[900px]:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#131722] hover:bg-[#1a2132] border border-[#232b3d] hover:border-[#34405c] text-[12px] max-w-[165px] @[1360px]:max-w-[250px] min-w-0 transition-colors cursor-pointer"
         }
       >
         {activeIsMac ? (
@@ -383,10 +383,10 @@ export const TargetPicker: React.FC<TargetPickerProps> = ({
         )}
         {!compact && (
           <>
-            <span className="hidden @[1160px]:inline font-mono text-[11px] text-slate-400 shrink-0">
+            <span className="hidden @[1360px]:inline font-mono text-[11px] text-slate-400 shrink-0">
               {activeMachineLabel}
             </span>
-            <span className="hidden @[1160px]:inline text-slate-600">/</span>
+            <span className="hidden @[1360px]:inline text-slate-600">/</span>
           </>
         )}
         {activeProject ? (

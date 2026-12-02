@@ -174,7 +174,7 @@ export const ContextReasoningPill: React.FC<ContextReasoningPillProps> = ({
       >
         <div
           className={`relative h-1.5 rounded-full bg-[#1f2534] overflow-hidden shrink-0 ${
-            compactLayout ? "hidden @[490px]:block w-10" : "hidden @[980px]:block w-12"
+            compactLayout ? "hidden @[640px]:block w-10" : "hidden @[1180px]:block w-12"
           }`}
         >
           <div
@@ -203,7 +203,7 @@ export const ContextReasoningPill: React.FC<ContextReasoningPillProps> = ({
         >
           {isPostCompaction ? `~${formatK(contextUsed)}` : formatK(contextUsed)}
           {contextLimit ? (
-            <span className={compactLayout ? "hidden @[370px]:inline" : "hidden @[820px]:inline"}>
+            <span className={compactLayout ? "hidden @[520px]:inline" : "hidden @[1000px]:inline"}>
               /{formatK(contextLimit)}
             </span>
           ) : (
@@ -213,7 +213,7 @@ export const ContextReasoningPill: React.FC<ContextReasoningPillProps> = ({
         {autoCompact.enabled && (
           <span
             className={`px-1 py-0.2 rounded bg-amber-500/15 border border-amber-400/25 font-mono text-[9.5px] text-amber-300 ${
-              compactLayout ? "hidden @[315px]:inline" : "hidden @[700px]:inline"
+              compactLayout ? "hidden @[440px]:inline" : "hidden @[700px]:inline"
             }`}
           >
             {autoCompact.thresholdPct}%
@@ -422,7 +422,7 @@ export const ContextReasoningPill: React.FC<ContextReasoningPillProps> = ({
         >
           <Brain
             className={`w-3.5 h-3.5 text-violet-400 shrink-0 ${
-              compactLayout ? "hidden @[340px]:block" : ""
+              compactLayout ? "hidden @[460px]:block" : ""
             }`}
           />
           <select
@@ -456,7 +456,7 @@ export const ContextReasoningPill: React.FC<ContextReasoningPillProps> = ({
           onClick={onCompact}
           title="Compact / summarize session context"
           className={`${
-            compactLayout ? "hidden @[450px]:inline-flex" : "hidden @[520px]:inline-flex"
+            compactLayout ? "hidden @[600px]:inline-flex" : "hidden @[520px]:inline-flex"
           } items-center pl-1 text-slate-400 hover:text-white disabled:opacity-40 cursor-pointer`}
         >
           <Minimize2 className="w-3.5 h-3.5" />

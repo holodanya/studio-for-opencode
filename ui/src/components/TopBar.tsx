@@ -215,7 +215,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
 
         {/* Custom Dark-Glass Agent Mode Selector (zero native OS select popups) */}
-        <div className="relative hidden @[440px]:block shrink-0">
+        <div className={`relative hidden shrink-0 ${splitOpen ? "" : "@[440px]:block"}`}>
           <button
             type="button"
             onClick={() => {
@@ -290,7 +290,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Classic 3-state Segmented Trust Mode Pill on normal/wide TopBar */}
         <div
-          className="hidden @[820px]:flex items-center p-0.5 rounded-xl bg-[#0d1016] border border-[#232938] text-[11.5px] shrink-0 whitespace-nowrap"
+          className={`hidden items-center p-0.5 rounded-xl bg-[#0d1016] border border-[#232938] text-[11.5px] shrink-0 whitespace-nowrap`}
           title="Trust mode: Ask = manual confirmation · Auto-Review = AI subagent reviews edits & commands · Full Access = runs autonomously"
         >
           <button
@@ -337,7 +337,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         {/* Sleek Custom Dark-Glass Trust Mode Popover on narrower viewports (< 820px) — zero native OS select */}
-        <div className="relative hidden @[540px]:block @[820px]:hidden shrink-0">
+        <div className={`relative hidden shrink-0 ${splitOpen ? "" : "@[540px]:block"}`}>
           <button
             type="button"
             onClick={() => {

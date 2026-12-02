@@ -19,9 +19,12 @@ test("getAgentPromptToolsOverride does NOT inject tools:false on orchestrator (p
   assert.equal(plan.bash, false);
 });
 
-test("buildSessionCreatePermissions omits session-level wildcard allow on full-access so agent deny rules are never clobbered", () => {
-  assert.equal(buildSessionCreatePermissions("full-access"), undefined);
+test("buildSessionCreatePermissions gives every chat (Full Access too) the same ask baseline and never a wildcard allow", () => {
   assert.equal(buildSessionCreatePermissions(undefined), undefined);
+  const fullRules = buildSessionCreatePermissions("full-access");
+  assert.ok(Array.isArray(fullRules));
+  assert.ok(!fullRules.some((r) => r.permission === "*"));
+  assert.deepEqual(fullRules, buildSessionCreatePermissions("ask"));
 
   const askRules = buildSessionCreatePermissions("ask");
   assert.ok(Array.isArray(askRules));
