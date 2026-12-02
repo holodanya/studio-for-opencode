@@ -1,5 +1,11 @@
 # Studio for OpenCode
 
+[![CI](https://github.com/holodanya/studio-for-opencode/actions/workflows/ci.yml/badge.svg)](https://github.com/holodanya/studio-for-opencode/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/holodanya/studio-for-opencode?include_prereleases&label=beta)](https://github.com/holodanya/studio-for-opencode/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[English](README.md) · **Русский**
+
 > **⚠️ БЕТА / В РАЗРАБОТКЕ.** Версия `0.1.0-beta.2` (2026-12-01) — ранняя и неполная
 > бета. Ожидай шероховатости, недостающие функции и случайные сбои. Не
 > полагайся на неё для важной работы без регулярных резервных копий.
@@ -36,8 +42,20 @@ Windows, запускается сразу со встроенными бесп�
 - **Встроенные бесплатные модели** — работает сразу на бесплатных моделях
   OpenCode.
 - **Свои провайдеры** — подключи OpenAI, Anthropic, Google, Venice AI,
-  OpenRouter или локальную модель LM Studio (см.
-  [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+  OpenRouter, OpenCode Go или локальные модели через LM Studio / OpenAI-совместимые
+  эндпоинты (см. [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+- **Отказоустойчивый пул OpenCode Go** — добавь несколько ключей подписки для
+  автоматического переключения при лимитах или достижении порога квоты с
+  поддержкой OpenAI/Anthropic/Google протоколов.
+- **Split View и изолированный Trust Mode на каждый чат** — работай в двух
+  чатах рядом, где у каждого свой режим агента (`Orchestrator` / `Build` / `Plan`)
+  и свой уровень доступа (`Ask` / `Auto-Review` / `Full Access`) без утечки прав
+  между вкладками.
+- **Фоновые субагенты и панель воркеров** — запускай параллельных фоновых
+  субагентов без блокировки основного чата и отслеживай или останавливай их в
+  компактном доке.
+- **Безопасная перезагрузка движка** — изменения конфига и каталога моделей
+  дожидаются завершения активных ходов и субагентов, не обрывая работу.
 - **Локально по умолчанию** — запросы отправляются только тому провайдеру,
   которого ты настроил; локальные модели не покидают твой компьютер.
 - **Одна папка данных** — настройки, сессии и токены лежат в `data\` рядом с

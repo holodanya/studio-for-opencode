@@ -56,6 +56,10 @@ service and does not expose anything to the internet.
   machine. Choose providers you trust.
 - Provider API keys are stored on your machine (provider auth files under your
   user profile). Anyone with filesystem access to your account can read them.
+- **Per-chat Trust Mode isolation.** Trust levels (`Ask`, `Auto-Review`, `Full
+  Access`) are scoped per chat in `data\state\session-prefs.json` and enforced
+  by the gateway's `SessionTrustApprover`, so enabling `Full Access` in one
+  split-view chat does not weaken permission prompts in other open chats.
 - **Untrusted projects.** Opening a project you did not write runs its tooling
   under the assistant's permissions. Review the permission policy in
   `config/opencode.portable.json` and treat cloned or downloaded projects as
@@ -86,7 +90,9 @@ The studio uses a local auth token stored at `data\state\studio-token`.
 Be aware that the following are stored in plain text on disk:
 
 - The auth token (`data\state\studio-token`).
-- Application settings and state under `data\state\`.
+- OpenCode Go key pool entries (`data\state\opencode-go-pool.json`), when
+  multi-subscription failover is configured.
+- Application settings and per-chat preferences under `data\state\`.
 - Logs under `logs\`.
 
 No full-disk encryption is performed by the app itself. If you need encryption

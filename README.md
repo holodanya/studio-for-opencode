@@ -1,5 +1,11 @@
 # Studio for OpenCode
 
+[![CI](https://github.com/holodanya/studio-for-opencode/actions/workflows/ci.yml/badge.svg)](https://github.com/holodanya/studio-for-opencode/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/holodanya/studio-for-opencode?include_prereleases&label=beta)](https://github.com/holodanya/studio-for-opencode/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**English** · [Русский](README.ru.md)
+
 > **⚠️ BETA / WORK IN PROGRESS.** Version `0.1.0-beta.2` (2026-12-01) is an early,
 > incomplete beta. Expect rough edges, missing features, and occasional
 > instability. Do not rely on it for critical work without regular backups.
@@ -33,8 +39,19 @@ data in a single folder that you can back up, move, or delete at any time.
 - **Zero dependencies** — the portable build needs no Node.js or Python.
 - **Built-in free models** — works immediately with free OpenCode models.
 - **Bring your own provider** — connect OpenAI, Anthropic, Google, Venice AI,
-  OpenRouter, or a local LM Studio model (see
-  [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+  OpenRouter, OpenCode Go, or local models via LM Studio / OpenAI-compatible
+  endpoints (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+- **OpenCode Go multi-subscription failover** — add multiple OpenCode Go keys
+  for automatic failover on rate limits or quota thresholds, with per-model
+  OpenAI/Anthropic/Google wire routing.
+- **Split view & per-chat Trust Mode** — run side-by-side chats where each chat
+  keeps its own agent mode (`Orchestrator` / `Build` / `Plan`) and isolated
+  access level (`Ask` / `Auto-Review` / `Full Access`).
+- **Background subagents & live Workers Dock** — dispatch parallel background
+  subagents without blocking the main chat and monitor or stop them from a
+  compact status dock.
+- **Idle-safe engine reloads** — config and model catalog updates wait until
+  active turns and subagents finish before refreshing instances.
 - **Local by default** — prompts go only to the provider you configure; local
   models never leave your machine.
 - **Single data folder** — settings, sessions, and tokens live in `data\`

@@ -52,8 +52,9 @@ The project targets Windows, and development is done on Windows 10/11 x64.
 | `npm run build` | Build server, UI, and desktop. |
 | `npm run typecheck` | Type-check all packages. |
 | `npm test` | Run server + UI test suites. |
-| `npm --prefix server test` | Run server tests (42 tests). |
-| `npm --prefix ui test` | Run UI tests (87 tests). |
+| `npm run verify` | Run full typecheck + server & UI tests. |
+| `npm --prefix server test` | Run server tests (68 tests). |
+| `npm --prefix ui test` | Run UI tests (95 tests). |
 | `npm run release:win` | Build the portable Windows ZIP. |
 
 ## Code style
@@ -66,8 +67,8 @@ The project targets Windows, and development is done on Windows 10/11 x64.
 
 ## Tests
 
-- The test baseline is green: server has 42 tests, UI has 87 tests.
-- Run `npm run typecheck` and `npm test` before opening a pull request.
+- The test baseline is green: server has 68 tests, UI has 95 tests (163 total).
+- Run `npm run verify` (`typecheck` + `test`) before opening a pull request.
 - Add or update tests when you change behavior.
 
 ## Pull request rules
@@ -82,7 +83,7 @@ The project targets Windows, and development is done on Windows 10/11 x64.
 
 Never commit secrets or personal data, including:
 
-- `.env` files, API keys, tokens (`studio-token`, etc.), credentials, cookies.
+- `.env` files, API keys, tokens (`studio-token`, `opencode-go-pool.json`, etc.), credentials, cookies.
 - Private keys (`id_rsa`, `id_ed25519`, certificates).
 - Personal paths, IP addresses, emails, usernames, or private MCP server
   configs.

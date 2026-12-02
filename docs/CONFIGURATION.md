@@ -12,6 +12,8 @@ In a portable install, everything is relative to the folder containing
 | --- | --- |
 | `data\state\` | Settings, app state, and tokens (user data). |
 | `data\state\studio-token` | The local auth token used by the studio. |
+| `data\state\session-prefs.json` | Per-chat preferences (agent mode, isolated Trust Mode, selected model). |
+| `data\state\opencode-go-pool.json` | Optional OpenCode Go multi-subscription key pool (masked in UI). |
 | `logs\` | Studio and engine logs. |
 | `resources\studio\config\` | Bundled config templates (read-only, replaced on update). |
 | `resources\studio\engine\opencode.exe` | The bundled OpenCode engine binary. |
@@ -59,6 +61,7 @@ or from source.
 | `STUDIO_AUTH_TOKEN` | auto-generated | Overrides the studio auth token (advanced). |
 | `STUDIO_PROJECTS_ROOT` | `Documents\OpenCode Projects` | Root folder for managed projects. |
 | `STUDIO_NO_SPAWN_ENGINE` | unset | Set to `1` to attach to an already-running engine. |
+| `STUDIO_BACKGROUND_SUBAGENTS` | `1` (enabled) | Set to `0` to disable async `background: true` subagents. |
 | `MEMORY_AI_DIR` | `%USERPROFILE%\\Memory AI` | Optional path to a local memory database directory. |
 
 Advanced/optional (voice, queue, skills, Tailscale, peers): `STUDIO_SKILLS_DIR`,
@@ -99,6 +102,22 @@ Each entry is an OpenAI-compatible provider definition (`npm`, `name`,
 `options.baseURL`, `whitelist`, and `models`). Set the base URL, optional API
 key, and model list to match the endpoint. The app also writes this file when
 you add a provider from **Settings → Providers**.
+
+### OpenCode Go multi-subscription key pool
+
+Open **Settings → Providers → OpenCode Go** to add a second (or additional)
+subscription key. Adding two or more keys automatically enables local failover:
+
+- Requests route through the gateway's local proxy (`/api/opencode-go/*`),
+  preserving each model's native wire path (`/openai/v1`, `/anthropic/v1`,
+  `/google/v1beta`) and auth header (`Authorization`, `x-api-key`, or
+  `x-goog-api-key`).
+- On `401`, `402`, or `429` (or when a key's quota window reaches 99%), the
+  proxy marks that key in cooldown and retries with the next healthy key before
+  sending response bytes. HTTP `403` is retried with the next key without
+  poisoning the pool cooldown.
+- Keys are stored locally in `data\state\opencode-go-pool.json` (portable) or
+  `state\opencode-go-pool.json` (dev) and are always masked in API/UI responses.
 
 ## Engine binary placement
 

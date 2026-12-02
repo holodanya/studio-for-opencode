@@ -34,14 +34,19 @@ communicate, and how the portable bundle is laid out.
    users need no separate Node.js install.
 2. **Server gateway** (`server/`) — the backend process. It serves the web UI,
    exposes the studio HTTP API, persists settings/state/tokens under
-   `data\state`, and spawns/monitors the engine.
-3. **Web UI** (`ui/`) — the React front end. It renders the chat, terminal
-   (xterm), and settings screens. Built with Vite into static assets.
+   `data\state`, manages idle-safe serialized per-directory engine reloads
+   (`EngineReloadScheduler`), isolates per-chat `Full Access` approvals via SSE
+   (`SessionTrustApprover`), hosts the local OpenCode Go failover proxy
+   (`/api/opencode-go/*`), and spawns/monitors the engine.
+3. **Web UI** (`ui/`) — the React front end. It renders split-view chats,
+   per-chat agent/trust controls, a pinned background workers dock, terminal
+   (xterm), quotas, and settings screens. Built with Vite into static assets.
 4. **OpenCode engine** — the upstream `opencode.exe` (v1.19.6) run as a
    subprocess. It performs the actual model work (free built-in models and any
    configured providers).
-5. **Plugins** (`plugins/`) — engine plugins bundled with the app (e.g. policy
-   enforcement and output sanitization). Loaded by the engine at startup.
+5. **Plugins** (`plugins/`) — engine plugins bundled with the app (policy
+   enforcement, output sanitization, and the OpenCode Go key-pool router).
+   Loaded by the engine at startup.
 
 ## Data flow
 
