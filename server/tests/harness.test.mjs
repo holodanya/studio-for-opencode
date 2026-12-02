@@ -26,8 +26,8 @@ import {
   removeWorktree,
 } from "../dist/worktrees.js";
 import { BackgroundTaskManager } from "../dist/backgroundTasks.js";
-import { stripAnsiSequences } from "../dist/terminal.js";
 import { resolveSafeFilePath } from "../dist/security.js";
+import { stripAnsiSequences } from "../dist/terminal.js";
 import { server as harnessHooksPluginServer } from "../../plugins/harness-hooks.js";
 
 function makeFakeCfg(rootDir) {
@@ -240,6 +240,57 @@ test("harness-hooks delegation nudge fires on 6th direct tool call for primary s
   await hooks["tool.execute.after"]({ sessionID: parentSid, tool: "task", args: {} }, par2);
   assert.equal(par1.output.includes("Parallel Fan-Out Reminder"), false);
   assert.equal(par2.output.includes("Parallel Fan-Out Reminder"), false);
+
+  // 6) Background tasks never count as blocking solo calls and get a pipeline hint
+  for (let i = 0; i < 3; i++) {
+    await hooks["tool.execute.before"]({ sessionID: parentSid, tool: "task" }, { args: { background: true } });
+    const bg = { output: "Background task started", metadata: { background: true } };
+    await hooks["tool.execute.after"]({ sessionID: parentSid, tool: "task", args: { background: true } }, bg);
+    assert.equal(bg.output.includes("Parallel Fan-Out Reminder"), false);
+    assert.ok(bg.output.includes("Studio Pipeline"));
+  }
+
+  // 7) After background launches, a single blocking task does not immediately trip the reminder
+  await hooks["tool.execute.before"]({ sessionID: parentSid, tool: "task" }, { args: {} });
+  const fg = { output: "foreground task done" };
+  await hooks["tool.execute.after"]({ sessionID: parentSid, tool: "task", args: {} }, fg);
+  assert.equal(fg.output.includes("Parallel Fan-Out Reminder"), false);
+});
+
+test("harness-hooks flags a blocking task that froze the conductor for >90s (never background ones)", async () => {
+  const { server } = await import("../../plugins/harness-hooks.js");
+  const hooks = await server();
+  const sid = `ses_slow_${Date.now()}`;
+  const realNow = Date.now;
+  let fake = realNow();
+  Date.now = () => fake;
+  try {
+    await hooks["tool.execute.before"]({ sessionID: sid, tool: "task", callID: "c1" }, { args: {} });
+    fake += 120_000;
+    const slow = { output: "audit done" };
+    await hooks["tool.execute.after"]({ sessionID: sid, tool: "task", callID: "c1", args: {} }, slow);
+    assert.ok(slow.output.includes("BLOCKING task froze you for 120s"));
+
+    await hooks["tool.execute.before"]({ sessionID: sid, tool: "task", callID: "c2" }, { args: {} });
+    fake += 20_000;
+    const quick = { output: "lookup done" };
+    await hooks["tool.execute.after"]({ sessionID: sid, tool: "task", callID: "c2", args: {} }, quick);
+    assert.equal(quick.output.includes("BLOCKING task froze"), false);
+
+    await hooks["tool.execute.before"](
+      { sessionID: sid, tool: "task", callID: "c3" },
+      { args: { background: true } }
+    );
+    fake += 300_000;
+    const bg = { output: "started", metadata: { background: true } };
+    await hooks["tool.execute.after"](
+      { sessionID: sid, tool: "task", callID: "c3", args: { background: true } },
+      bg
+    );
+    assert.equal(bg.output.includes("BLOCKING task froze"), false);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("git worktrees create, list, diff, merge, and remove cleanly", async () => {
@@ -406,6 +457,48 @@ test("BackgroundTaskManager runs command, captures output, and respects safety g
   } finally {
     mgr.disposeAll();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("resolveSafeFilePath normalizes Windows 8.3 short paths", (t) => {
+  if (process.platform !== "win32") {
+    t.skip("8.3 short names only apply on Windows");
+    return;
+  }
+  const longDir = fs.mkdtempSync(path.join(os.tmpdir(), "ocs-83-test-"));
+  let shortDir;
+  try {
+    const raw = execSync(`for %I in ("${longDir}") do @echo %~sI`, {
+      encoding: "utf8",
+      shell: "cmd.exe",
+    }).trim();
+    if (!raw || raw.includes('"') || !path.isAbsolute(raw)) {
+      t.skip("8.3 short name unavailable");
+      return;
+    }
+    shortDir = raw;
+  } catch (err) {
+    t.skip(`unable to resolve 8.3 short name: ${err.message}`);
+    return;
+  }
+  if (shortDir === longDir) {
+    t.skip("8.3 short names disabled on this volume");
+    return;
+  }
+  try {
+    const nestedLong = path.join(longDir, "nested");
+    const nestedShort = path.join(shortDir, "nested");
+    fs.mkdirSync(nestedLong, { recursive: true });
+
+    // allowed root short + candidate long inside it -> allowed
+    const shortRootLongCandidate = resolveSafeFilePath(nestedLong, [shortDir]);
+    assert.equal(shortRootLongCandidate.ok, true);
+
+    // allowed root long + candidate short inside it -> allowed
+    const longRootShortCandidate = resolveSafeFilePath(nestedShort, [longDir]);
+    assert.equal(longRootShortCandidate.ok, true);
+  } finally {
+    fs.rmSync(longDir, { recursive: true, force: true });
   }
 });
 

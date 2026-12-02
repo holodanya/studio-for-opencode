@@ -58,10 +58,18 @@ import {
   SessionStatus,
   SubagentLiveStats,
 } from "../lib/types";
-import { groupTurnParts } from "../lib/subagentTelemetry";
+import {
+  collectBackgroundTaskResults,
+  collectChildSessionLabels,
+  collectRunningBackgroundTasks,
+  getBackgroundNoticesFromBundle,
+  groupTurnParts,
+  resolveBackgroundTaskParts,
+} from "../lib/subagentTelemetry";
 import { MarkdownView } from "./MarkdownView";
 import { ToolCard } from "./ToolCard";
 import { SubagentSwarmCard } from "./SubagentSwarmCard";
+import { BackgroundWorkersDock } from "./BackgroundWorkersDock";
 import { PermissionBanner } from "./PermissionBanner";
 import { TargetPicker, TargetPickerProps } from "./TargetPicker";
 
@@ -791,6 +799,26 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
     [searchOpen, messages, searchQuery]
   );
   const matchedMsgSet = useMemo(() => new Set(matchedMsgIds), [matchedMsgIds]);
+  // Background subagent completion notices (engine-injected synthetic user messages)
+  const backgroundTaskResults = useMemo(() => collectBackgroundTaskResults(messages), [messages]);
+  const runningBackgroundTasks = useMemo(
+    () => collectRunningBackgroundTasks(messages, backgroundTaskResults),
+    [messages, backgroundTaskResults]
+  );
+  const childSessionLabels = useMemo(() => collectChildSessionLabels(messages), [messages]);
+  // Requests from still-running background workers live in the sticky dock (next to
+  // the worker that is blocked); everything else stays in the regular banner.
+  const { dockPermissions, mainPermissions, dockQuestions, mainQuestions } = useMemo(() => {
+    const bgIds = new Set(
+      runningBackgroundTasks.map((t) => t.childSessionId).filter((x): x is string => Boolean(x))
+    );
+    return {
+      dockPermissions: permissions.filter((p) => bgIds.has(p.sessionID)),
+      mainPermissions: permissions.filter((p) => !bgIds.has(p.sessionID)),
+      dockQuestions: questions.filter((q) => bgIds.has(q.sessionID)),
+      mainQuestions: questions.filter((q) => !bgIds.has(q.sessionID)),
+    };
+  }, [permissions, questions, runningBackgroundTasks]);
   const activeMatchId =
     matchedMsgIds.length > 0 ? matchedMsgIds[activeMatchIdx % matchedMsgIds.length] : null;
 
@@ -1063,6 +1091,31 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
           const isActiveSearchMatch = activeMatchId === bundle.info.id;
 
           if (isUser) {
+            const bgNotices = getBackgroundNoticesFromBundle(bundle);
+            if (bgNotices) {
+              return (
+                <div
+                  key={bundle.info.id}
+                  data-msg-id={bundle.info.id}
+                  className="my-3 flex flex-col items-center gap-1 animate-msg-reveal"
+                >
+                  {bgNotices.map((n) => (
+                    <span
+                      key={`${bundle.info.id}-${n.taskId}`}
+                      title={n.taskId}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#131a2a]/90 border text-[10.5px] font-mono max-w-[90%] truncate ${
+                        n.state === "error"
+                          ? "border-rose-500/40 text-rose-300"
+                          : "border-emerald-500/30 text-emerald-300/90"
+                      }`}
+                    >
+                      {n.state === "error" ? "✕" : "↩"}{" "}
+                      {n.summary || (n.state === "error" ? "Background task failed" : "Background task completed")}
+                    </span>
+                  ))}
+                </div>
+              );
+            }
             if (isStudioContinueMessage(bundle)) {
               return (
                 <div
@@ -1336,13 +1389,14 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
                 {groupTurnParts(visibleParts).map((unit, uIdx, allUnits) => {
                   const isLastUnit = uIdx === allUnits.length - 1;
                   if (unit.kind === "subagent-group") {
+                    const bg = resolveBackgroundTaskParts(unit.parts, backgroundTaskResults);
                     return (
                       <SubagentSwarmCard
                         key={unit.id}
-                        parts={unit.parts}
+                        parts={bg.parts}
                         subagentLiveById={subagentLiveById}
                         agents={agents}
-                        turnCompleted={!streamingThisMsg}
+                        turnCompleted={!streamingThisMsg && bg.backgroundRunning === 0}
                         turnAborted={turnAbortedFlag}
                         onLoadChildTrace={onLoadChildTrace}
                         onAbortSubagent={onAbortSubagent}
@@ -1537,6 +1591,31 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
             </div>
           )}
 
+        {/* Live dock: still-running background subagents, rendered with the regular swarm deck.
+            The orchestrator's own turn is over (session idle), so without it the chat looks frozen. */}
+        {runningBackgroundTasks.length > 0 && (
+          <BackgroundWorkersDock
+            tasks={runningBackgroundTasks}
+            subagentLiveById={subagentLiveById}
+            onAbortSubagent={onAbortSubagent}
+          >
+            {(dockPermissions.length > 0 || dockQuestions.length > 0) && (
+              <div className="px-2 pb-1">
+                <PermissionBanner
+                  permissions={dockPermissions}
+                  reviewStates={permissionReviews}
+                  questions={dockQuestions}
+                  sourceLabels={childSessionLabels}
+                  onReplyPermission={onReplyPermission}
+                  onSaveProjectAllowRule={onSaveProjectAllowRule}
+                  onReplyQuestion={onReplyQuestion}
+                  onRejectQuestion={onRejectQuestion}
+                />
+              </div>
+            )}
+          </BackgroundWorkersDock>
+        )}
+
         {!isBusy &&
           !isLoading &&
           !isCompacting &&
@@ -1571,9 +1650,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
           )}
 
         <PermissionBanner
-          permissions={permissions}
+          permissions={mainPermissions}
           reviewStates={permissionReviews}
-          questions={questions}
+          questions={mainQuestions}
+          sourceLabels={childSessionLabels}
           onReplyPermission={onReplyPermission}
           onSaveProjectAllowRule={onSaveProjectAllowRule}
           onReplyQuestion={onReplyQuestion}

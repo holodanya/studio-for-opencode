@@ -64,17 +64,59 @@ function getOrCreateDelegationState(sessionId) {
   return st;
 }
 
-function recordTaskStart(sessionId) {
+const BLOCKING_TASK_SLOW_MS = 90_000;
+const blockingTaskStarts = new Map();
+
+function blockingTaskKey(input) {
+  return String(input?.callID || input?.callId || `${input?.sessionID || ""}:task`);
+}
+
+/** Remembers when a BLOCKING task started (background tasks return instantly). */
+function noteBlockingTaskStart(input, background, now = Date.now()) {
+  if (background || !input?.sessionID || childSessionIds.has(input.sessionID)) return;
+  blockingTaskStarts.set(blockingTaskKey(input), now);
+  if (blockingTaskStarts.size > 200) {
+    const oldest = blockingTaskStarts.keys().next().value;
+    if (oldest) blockingTaskStarts.delete(oldest);
+  }
+}
+
+/** Feedback note when a blocking task froze the conductor for too long. */
+function slowBlockingTaskNote(input, background, now = Date.now()) {
+  const key = blockingTaskKey(input);
+  const startedAt = blockingTaskStarts.get(key);
+  blockingTaskStarts.delete(key);
+  if (background || !startedAt) return null;
+  const secs = Math.round((now - startedAt) / 1000);
+  if (now - startedAt < BLOCKING_TASK_SLOW_MS) return null;
+  return (
+    `\n[Studio Pipeline] That BLOCKING task froze you for ${secs}s with no other dispatches possible. ` +
+    `Next time pass \`background: true\` for anything that can exceed ~60s (commit/push/CI watch/audits/builds/verification), ` +
+    `and chain strictly sequential steps into ONE background brief.`
+  );
+}
+
+function isBackgroundTaskArgs(args) {
+  return !!args && typeof args === "object" && args.background === true;
+}
+
+function recordTaskStart(sessionId, background = false) {
   if (!sessionId || typeof sessionId !== "string" || childSessionIds.has(sessionId)) return;
   const st = getOrCreateDelegationState(sessionId);
   st.directSinceTask = 0;
+  // Background tasks return immediately and never block the conductor,
+  // so they are not part of a blocking "batch".
+  if (background) {
+    st.sequentialSoloTaskStreak = 0;
+    return;
+  }
   st.tasksInFlight += 1;
   if (st.tasksInFlight > st.maxConcurrentInBatch) {
     st.maxConcurrentInBatch = st.tasksInFlight;
   }
 }
 
-function recordSessionToolActivity(sessionId, toolName, childSessionIdFromMeta) {
+function recordSessionToolActivity(sessionId, toolName, childSessionIdFromMeta, background = false) {
   if (childSessionIdFromMeta) {
     rememberChildSession(childSessionIdFromMeta);
   }
@@ -86,6 +128,14 @@ function recordSessionToolActivity(sessionId, toolName, childSessionIdFromMeta) 
 
   if (lower === "task") {
     st.directSinceTask = 0;
+    if (background) {
+      st.sequentialSoloTaskStreak = 0;
+      return (
+        `\n[Studio Pipeline] Background worker launched — it runs while you continue. ` +
+        `Dispatch every other independent slice NOW (keep 3-5 workers in flight). Do NOT sleep, poll, or re-check it: ` +
+        `a <task state="completed"> notice will wake you; then immediately start whatever it unblocks.`
+      );
+    }
     const wasParallel = st.maxConcurrentInBatch >= 2;
     st.tasksInFlight = Math.max(0, st.tasksInFlight - 1);
     if (st.tasksInFlight === 0) {
@@ -98,8 +148,9 @@ function recordSessionToolActivity(sessionId, toolName, childSessionIdFromMeta) 
       if (st.sequentialSoloTaskStreak >= 2 && st.sequentialSoloTaskStreak % 2 === 0) {
         return (
           `\n[Studio Parallel Fan-Out Reminder] You ran ${st.sequentialSoloTaskStreak} solo subagents sequentially (1 at a time). ` +
-          `Whenever >=2 independent files, UI sections, or checks remain, split them into disjoint file slices and emit 2-4 parallel \`task\` calls in the SAME assistant turn ` +
-          `(e.g., coder #1 + coder #2 + coder #3, or tester + reviewer together) instead of 1 monolithic subagent at a time.`
+          `Each blocking \`task\` freezes you until it returns. Whenever >=2 independent files, UI sections, or checks remain, split them into disjoint slices and emit 2-4 \`task\` calls in the SAME assistant turn ` +
+          `(e.g., coder #1 + coder #2 + coder #3, or tester + reviewer together); for long-running work (builds, packaging, broad scans, big edits) ` +
+          `pass \`background: true\` so you can keep dispatching instead of waiting.`
         );
       }
     }
@@ -299,8 +350,36 @@ export function runAutoTypecheckForFile(filePath) {
 
   if (ext === ".py") {
     const py = process.platform === "win32" ? "python" : "python3";
-    const res = runShellHook(`${py} -m py_compile "${filePath}"`, path.dirname(filePath), { HOOK_FILE: filePath }, 8000);
-    return { label: "Auto-Typecheck (py_compile)", ...res };
+    // Прямой execFile без shell: на Windows cmd.exe ломает вложенные кавычки
+    // в путях с пробелами ("C:\...\file.py" -> [Errno 22] Invalid argument).
+    const started = Date.now();
+    const label = "Auto-Typecheck (py_compile)";
+    try {
+      const out = execFileSync(py, ["-m", "py_compile", filePath], {
+        cwd: path.dirname(filePath),
+        timeout: 8000,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: { ...process.env, HOOK_FILE: filePath },
+      });
+      return {
+        label,
+        ok: true,
+        exitCode: 0,
+        durationMs: Date.now() - started,
+        output: String(out || "").trim(),
+      };
+    } catch (err) {
+      const out = `${err?.stdout || ""}${err?.stderr ? `\n${err.stderr}` : "" || err?.message || ""}`.trim();
+      return {
+        label,
+        ok: false,
+        exitCode: typeof err?.status === "number" ? err.status : 1,
+        durationMs: Date.now() - started,
+        output: out,
+      };
+    }
   }
 
   return null;
@@ -403,10 +482,11 @@ export async function server() {
 
     "tool.execute.before": async (input, output) => {
       const toolName = String(input?.tool || "").toLowerCase();
-      if (toolName === "task" && input?.sessionID) {
-        recordTaskStart(input.sessionID);
-      }
       const args = output?.args || {};
+      if (toolName === "task" && input?.sessionID) {
+        recordTaskStart(input.sessionID, isBackgroundTaskArgs(args));
+        noteBlockingTaskStart(input, isBackgroundTaskArgs(args));
+      }
       const filePath = extractFilePath(args);
       const projectRoot = findProjectRoot(filePath || input?.directory || process.cwd());
 
@@ -458,9 +538,17 @@ export async function server() {
         output.metadata && typeof output.metadata === "object"
           ? output.metadata.sessionId
           : null;
-      const nudge = recordSessionToolActivity(input?.sessionID, toolName, metaChildId);
+      const isBackgroundTask =
+        toolName === "task" &&
+        (isBackgroundTaskArgs(args) ||
+          (output.metadata && typeof output.metadata === "object" && output.metadata.background === true));
+      const nudge = recordSessionToolActivity(input?.sessionID, toolName, metaChildId, isBackgroundTask);
       if (nudge) {
         extraNotes.push(nudge);
+      }
+      if (toolName === "task") {
+        const slowNote = slowBlockingTaskNote(input, isBackgroundTask);
+        if (slowNote) extraNotes.push(slowNote);
       }
 
       const filePath = extractFilePath(args);

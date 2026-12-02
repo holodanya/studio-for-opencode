@@ -1,5 +1,6 @@
 import type {
   OcAgent,
+  OcMessageBundle,
   OcMessageInfo,
   OcPart,
   OcToolPart,
@@ -765,6 +766,281 @@ function pruneSubagentMap(
   const out: Record<string, SubagentLiveStats> = {};
   for (const k of keys.slice(0, MAX_TRACKED_SUBAGENTS)) {
     out[k] = map[k];
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Background subagents (OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true)
+//
+// `task({ background: true })` completes its tool part immediately with a
+// `<task id="ses_…" state="running">` stub. When the child session finishes,
+// the engine injects a *synthetic user message* into the parent session:
+//   <task id="ses_…" state="completed|error"><summary>…</summary>
+//   <task_result|task_error>…</task_result|task_error></task>
+// and wakes the orchestrator. The helpers below re-associate that notice with
+// the original task card so the UI keeps showing it as running until done.
+// ---------------------------------------------------------------------------
+
+export interface BackgroundTaskNotice {
+  taskId: string;
+  state: "completed" | "error" | "running";
+  summary: string;
+  body: string;
+  /** Raw XML text as injected by the engine (parseTaskOutput-compatible). */
+  raw: string;
+  /** Epoch ms when the notice message was created (if known). */
+  at?: number;
+}
+
+/** Hard ceiling so a lost notice (engine restart) can't spin a card forever. */
+export const BACKGROUND_TASK_STALE_MS = 6 * 60 * 60 * 1000;
+
+export function isBackgroundTaskPart(part: OcToolPart): boolean {
+  if (part.tool !== "task") return false;
+  const meta =
+    "metadata" in part.state && part.state.metadata && typeof part.state.metadata === "object"
+      ? (part.state.metadata as Record<string, unknown>)
+      : null;
+  if (meta?.background === true) return true;
+  const input = (part.state.input || {}) as Record<string, unknown>;
+  return input.background === true;
+}
+
+/** Parses an engine-injected background task notice; returns null for normal text. */
+export function parseBackgroundTaskNotice(text?: string | null): BackgroundTaskNotice | null {
+  if (!text || typeof text !== "string") return null;
+  const trimmed = text.trim();
+  const head = trimmed.match(/^<task\b[^>]*\bid="([^"]+)"[^>]*\bstate="([a-z]+)"[^>]*>/i);
+  if (!head || !/<\/task>\s*$/i.test(trimmed)) return null;
+  const state = head[2].toLowerCase();
+  if (state !== "completed" && state !== "error" && state !== "running") return null;
+  const summaryMatch = trimmed.match(/<summary>([\s\S]*?)<\/summary>/i);
+  const bodyMatch = trimmed.match(/<task_(?:result|error)>\s*([\s\S]*?)\s*<\/task_(?:result|error)>/i);
+  return {
+    taskId: head[1],
+    state,
+    summary: summaryMatch ? summaryMatch[1].trim() : "",
+    body: bodyMatch ? bodyMatch[1].trim() : "",
+    raw: trimmed,
+  };
+}
+
+/** True when a user message consists solely of engine-injected background notices. */
+export function getBackgroundNoticesFromBundle(bundle: OcMessageBundle): BackgroundTaskNotice[] | null {
+  if (bundle.info.role !== "user") return null;
+  const textParts = bundle.parts.filter((p) => p.type === "text") as Array<
+    Extract<OcPart, { type: "text" }>
+  >;
+  if (textParts.length === 0) return null;
+  const notices: BackgroundTaskNotice[] = [];
+  for (const p of textParts) {
+    if (!p.synthetic) return null;
+    const notice = parseBackgroundTaskNotice(p.text);
+    if (!notice) return null;
+    notices.push({ ...notice, at: bundle.info.time?.created });
+  }
+  return notices;
+}
+
+/** Latest terminal (completed/error) notice per child session id. */
+export function collectBackgroundTaskResults(
+  messages: OcMessageBundle[]
+): Record<string, BackgroundTaskNotice> {
+  const out: Record<string, BackgroundTaskNotice> = {};
+  for (const bundle of messages) {
+    const notices = getBackgroundNoticesFromBundle(bundle);
+    if (!notices) continue;
+    for (const n of notices) {
+      if (n.state === "running") continue;
+      out[n.taskId] = n;
+    }
+  }
+  return out;
+}
+
+/**
+ * Rewrites background `task` parts so the swarm deck renders their *real*
+ * lifecycle: `running` until the engine's completion notice arrives, then
+ * `completed`/`error` with the notice body as output.
+ */
+export function resolveBackgroundTaskParts(
+  parts: OcToolPart[],
+  results: Record<string, BackgroundTaskNotice>,
+  now: number = Date.now()
+): { parts: OcToolPart[]; backgroundRunning: number } {
+  let backgroundRunning = 0;
+  const resolved = parts.map((part) => {
+    if (!isBackgroundTaskPart(part)) return part;
+    const st = part.state;
+    if (st.status === "pending" || st.status === "error") return part;
+    const meta = (("metadata" in st && st.metadata) || {}) as Record<string, unknown>;
+    const childId =
+      (typeof meta.sessionId === "string" && meta.sessionId) ||
+      (typeof meta.jobId === "string" && meta.jobId) ||
+      (st.status === "completed" ? parseTaskOutput(st.output).taskId : null);
+    const start = "time" in st && st.time?.start ? st.time.start : now;
+    const notice = childId ? results[childId] : undefined;
+
+    if (notice) {
+      const end = notice.at && notice.at >= start ? notice.at : start;
+      if (notice.state === "error") {
+        return {
+          ...part,
+          state: {
+            status: "error",
+            input: st.input,
+            error: notice.body || notice.summary || "Background task failed",
+            metadata: meta,
+            time: { start, end },
+          },
+        } as OcToolPart;
+      }
+      return {
+        ...part,
+        state: {
+          status: "completed",
+          input: st.input,
+          output: notice.raw,
+          title: "title" in st ? st.title : undefined,
+          metadata: meta,
+          time: { start, end },
+        },
+      } as OcToolPart;
+    }
+
+    const startMs = start > 1e12 ? start : start * 1000;
+    if (now - startMs > BACKGROUND_TASK_STALE_MS) return part;
+    backgroundRunning += 1;
+    return {
+      ...part,
+      state: {
+        status: "running",
+        input: st.input,
+        title: "title" in st ? st.title : undefined,
+        metadata: meta,
+        time: { start },
+      },
+    } as OcToolPart;
+  });
+  return { parts: resolved, backgroundRunning };
+}
+
+export interface RunningBackgroundTask {
+  /** Resolved (status: "running") part, renderable by SubagentSwarmCard. */
+  part: OcToolPart;
+  partId: string;
+  description: string;
+  subagentType: string;
+  childSessionId: string | null;
+  startMs: number;
+}
+
+/**
+ * All background subagents of this session that are still running (no
+ * completion notice yet). Drives the sticky "working in background" banner,
+ * because the parent session itself is idle while they run.
+ */
+export function collectRunningBackgroundTasks(
+  messages: OcMessageBundle[],
+  results: Record<string, BackgroundTaskNotice> = collectBackgroundTaskResults(messages),
+  now: number = Date.now()
+): RunningBackgroundTask[] {
+  const out: RunningBackgroundTask[] = [];
+  for (const bundle of messages) {
+    if (bundle.info.role !== "assistant") continue;
+    const taskParts = bundle.parts.filter(
+      (p): p is OcToolPart => isSubagentToolPart(p) && isBackgroundTaskPart(p)
+    );
+    if (taskParts.length === 0) continue;
+    const { parts } = resolveBackgroundTaskParts(taskParts, results, now);
+    for (const part of parts) {
+      if (part.state.status !== "running") continue;
+      const meta = extractSubagentMeta(part);
+      const start = part.state.time?.start || now;
+      out.push({
+        part,
+        partId: part.id,
+        description: meta.description,
+        subagentType: meta.subagentType,
+        childSessionId: meta.childSessionId,
+        startMs: start > 1e12 ? start : start * 1000,
+      });
+    }
+  }
+  return out;
+}
+
+export interface BackgroundCancelNotice {
+  parentSessionId: string;
+  agent?: string;
+  model?: { providerID: string; modelID: string };
+  variant?: string;
+  text: string;
+}
+
+/**
+ * OpenCode 1.19.6 injects a completion notice for background tasks only on
+ * `completed`/`error` — a *cancelled* child (Stop button, Watchdog) is silently
+ * dropped, so the orchestrator waits forever and the card keeps spinning.
+ * Builds an engine-format `<task state="error">` notice for the parent session
+ * (null when the child is not an unfinished background task of this session).
+ */
+export function buildBackgroundCancelNotice(
+  messages: OcMessageBundle[],
+  childSessionId: string,
+  reason?: string
+): BackgroundCancelNotice | null {
+  const results = collectBackgroundTaskResults(messages);
+  if (results[childSessionId]) return null;
+  let found: { part: OcToolPart; bundle: OcMessageBundle } | null = null;
+  for (const bundle of messages) {
+    if (bundle.info.role !== "assistant") continue;
+    for (const p of bundle.parts) {
+      if (!isSubagentToolPart(p) || !isBackgroundTaskPart(p)) continue;
+      if (extractSubagentMeta(p).childSessionId === childSessionId) found = { part: p, bundle };
+    }
+  }
+  if (!found) return null;
+  const lastAssistant = [...messages].reverse().find((m) => m.info.role === "assistant");
+  const info = lastAssistant?.info ?? found.bundle.info;
+  const description = extractSubagentMeta(found.part).description;
+  const why = reason ? `Stopped by Studio Watchdog: ${reason}` : "Stopped by the user from Studio (Stop button)";
+  const text = [
+    `<task id="${childSessionId}" state="error">`,
+    `<summary>Background task cancelled: ${description}</summary>`,
+    `<task_error>`,
+    `${why}. The subagent did NOT finish; its partial file edits may exist on disk. ` +
+      `Inspect its scope, then re-dispatch a narrowed brief in background (or skip it) — do not wait for it.`,
+    `</task_error>`,
+    `</task>`,
+  ].join("\n");
+  const model =
+    info.model ??
+    (info.providerID && info.modelID ? { providerID: info.providerID, modelID: info.modelID } : undefined);
+  return {
+    parentSessionId: found.bundle.info.sessionID,
+    agent: info.agent,
+    model,
+    variant: info.variant,
+    text,
+  };
+}
+
+/**
+ * Child (subagent) session ids spawned from this session's `task` calls, with
+ * their card description. Permission/question requests from these sessions must
+ * be surfaced in the parent chat — otherwise a subagent silently blocks on `ask`.
+ */
+export function collectChildSessionLabels(messages: OcMessageBundle[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const bundle of messages) {
+    if (bundle.info.role !== "assistant") continue;
+    for (const p of bundle.parts) {
+      if (!isSubagentToolPart(p)) continue;
+      const meta = extractSubagentMeta(p);
+      if (meta.childSessionId) out[meta.childSessionId] = `${meta.subagentType}: ${meta.description}`;
+    }
   }
   return out;
 }

@@ -2,6 +2,15 @@ import { ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import { StudioConfig } from "./config.js";
 
+/**
+ * Background (async) subagents are ON by default. They let the orchestrator keep
+ * a rolling pool of workers instead of blocking on the slowest task of each wave.
+ */
+export function backgroundSubagentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = String(env.STUDIO_BACKGROUND_SUBAGENTS ?? "").trim().toLowerCase();
+  return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
+}
+
 export interface EngineState {
   running: boolean;
   healthy: boolean;
@@ -106,6 +115,13 @@ export class EngineManager {
       ...process.env,
       OPENCODE_CONFIG: this.cfg.opencodeConfigPath,
       OPENCODE_STUDIO_RTK_PATH: this.cfg.rtkPath,
+      // Async subagents: `task({ background: true })` returns immediately and the
+      // engine injects a `<task state="completed">` notice into the parent session
+      // when the child finishes, waking the orchestrator (rolling pipeline instead
+      // of blocking fan-out waves). Opt out with STUDIO_BACKGROUND_SUBAGENTS=0.
+      ...(backgroundSubagentsEnabled()
+        ? { OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: "true" }
+        : {}),
     };
 
     const child = spawn(this.cfg.engineBin, args, {

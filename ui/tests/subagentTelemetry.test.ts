@@ -204,7 +204,7 @@ test("formatSubagentLiveActivity transitions cleanly from read -> waiting -> thi
           tool: "read",
           state: {
             status: "running",
-            input: { filePath: "C:\\Projects\\MyApp\\src\\AppRuntime.cs" },
+            input: { filePath: "C:\\AI\\PCHub\\src\\AppRuntime.cs" },
             time: { start: Date.now() },
           },
         },
@@ -231,7 +231,7 @@ test("formatSubagentLiveActivity transitions cleanly from read -> waiting -> thi
           tool: "read",
           state: {
             status: "completed",
-            input: { filePath: "C:\\Projects\\MyApp\\src\\AppRuntime.cs" },
+            input: { filePath: "C:\\AI\\PCHub\\src\\AppRuntime.cs" },
             output: "...",
             time: { start: Date.now() - 8, end: Date.now() },
           },
@@ -328,4 +328,167 @@ test("formatSubagentLiveActivity transitions cleanly from read -> waiting -> thi
   view = formatSubagentLiveActivity(map["ses_c2"], Date.now());
   assert.equal(view.phase, "preparing-tool");
   assert.match(view.label, /^Preparing apply_patch/);
+});
+
+// --- Background subagents -------------------------------------------------
+
+import {
+  collectBackgroundTaskResults,
+  getBackgroundNoticesFromBundle,
+  isBackgroundTaskPart,
+  parseBackgroundTaskNotice,
+  resolveBackgroundTaskParts,
+} from "../src/lib/subagentTelemetry.ts";
+import type { OcMessageBundle } from "../src/lib/types.ts";
+
+function makeBgTaskPart(id: string, childId: string, start: number): OcToolPart {
+  return {
+    id,
+    sessionID: "ses_parent",
+    messageID: "msg_bg",
+    type: "tool",
+    callID: `call_${id}`,
+    tool: "task",
+    state: {
+      status: "completed",
+      input: { description: "Build portable ZIP", subagent_type: "general", prompt: "x", background: true },
+      output: `<task id="${childId}" state="running">\n<summary>Background task started</summary>\n<task_result>\nstarted\n</task_result>\n</task>`,
+      metadata: { sessionId: childId, background: true, jobId: childId },
+      time: { start, end: start + 50 },
+    },
+  };
+}
+
+function makeNoticeBundle(childId: string, state: "completed" | "error", at: number): OcMessageBundle {
+  const tag = state === "error" ? "task_error" : "task_result";
+  return {
+    info: { id: `msg_n_${childId}`, sessionID: "ses_parent", role: "user", time: { created: at } } as OcMessageBundle["info"],
+    parts: [
+      {
+        id: `prt_n_${childId}`,
+        sessionID: "ses_parent",
+        messageID: `msg_n_${childId}`,
+        type: "text",
+        synthetic: true,
+        text: `<task id="${childId}" state="${state}">\n<summary>Background task ${state}: Build portable ZIP</summary>\n<${tag}>\nZIP OK\n</${tag}>\n</task>`,
+      },
+    ],
+  };
+}
+
+test("parseBackgroundTaskNotice extracts id/state/summary and ignores normal text", () => {
+  const n = parseBackgroundTaskNotice(
+    `<task id="ses_a" state="completed">\n<summary>Background task completed: X</summary>\n<task_result>\nbody\n</task_result>\n</task>`
+  );
+  assert.ok(n);
+  assert.equal(n.taskId, "ses_a");
+  assert.equal(n.state, "completed");
+  assert.equal(n.summary, "Background task completed: X");
+  assert.equal(n.body, "body");
+  assert.equal(parseBackgroundTaskNotice("please continue"), null);
+  assert.equal(parseBackgroundTaskNotice('<task id="x" state="weird"></task>'), null);
+});
+
+test("getBackgroundNoticesFromBundle only matches purely synthetic notice messages", () => {
+  const bundle = makeNoticeBundle("ses_b", "completed", 1_700_000_000_000);
+  assert.equal(getBackgroundNoticesFromBundle(bundle)?.length, 1);
+  const human: OcMessageBundle = {
+    ...bundle,
+    parts: [{ ...(bundle.parts[0] as Extract<OcPart, { type: "text" }>), synthetic: false }],
+  };
+  assert.equal(getBackgroundNoticesFromBundle(human), null);
+});
+
+test("resolveBackgroundTaskParts keeps background tasks running until their notice arrives", () => {
+  const now = 1_700_000_100_000;
+  const start = now - 60_000;
+  const part = makeBgTaskPart("p1", "ses_child", start);
+  const fg = makeTaskPart("p2", "tester", "Run tests", "ses_fg");
+  assert.equal(isBackgroundTaskPart(part), true);
+  assert.equal(isBackgroundTaskPart(fg), false);
+
+  const pending = resolveBackgroundTaskParts([part, fg], {}, now);
+  assert.equal(pending.backgroundRunning, 1);
+  assert.equal(pending.parts[0].state.status, "running");
+  assert.strictEqual(pending.parts[1], fg);
+
+  const results = collectBackgroundTaskResults([makeNoticeBundle("ses_child", "completed", now - 1000)]);
+  const done = resolveBackgroundTaskParts([part], results, now);
+  assert.equal(done.backgroundRunning, 0);
+  assert.equal(done.parts[0].state.status, "completed");
+  const st = done.parts[0].state as Extract<OcToolPart["state"], { status: "completed" }>;
+  assert.equal(parseTaskOutput(st.output).cleanMarkdown, "ZIP OK");
+  assert.equal(st.time.end, now - 1000);
+
+  const failed = resolveBackgroundTaskParts(
+    [part],
+    collectBackgroundTaskResults([makeNoticeBundle("ses_child", "error", now)]),
+    now
+  );
+  assert.equal(failed.parts[0].state.status, "error");
+});
+
+test("resolveBackgroundTaskParts stops spinning stale background tasks with lost notices", () => {
+  const now = 1_700_000_000_000;
+  const part = makeBgTaskPart("p1", "ses_lost", now - 7 * 60 * 60 * 1000);
+  const res = resolveBackgroundTaskParts([part], {}, now);
+  assert.equal(res.backgroundRunning, 0);
+  assert.strictEqual(res.parts[0], part);
+});
+
+test("collectRunningBackgroundTasks lists only unfinished background workers", async () => {
+  const { collectRunningBackgroundTasks } = await import("../src/lib/subagentTelemetry.ts");
+  const now = 1_700_000_100_000;
+  const assistant: OcMessageBundle = {
+    info: { id: "msg_a", sessionID: "ses_parent", role: "assistant", time: { created: now - 90_000 } } as OcMessageBundle["info"],
+    parts: [
+      makeBgTaskPart("p1", "ses_run", now - 60_000),
+      makeBgTaskPart("p2", "ses_done", now - 60_000),
+      makeTaskPart("p3", "tester", "Blocking task", "ses_fg"),
+    ],
+  };
+  const running = collectRunningBackgroundTasks([assistant, makeNoticeBundle("ses_done", "completed", now - 5_000)], undefined, now);
+  assert.equal(running.length, 1);
+  assert.equal(running[0].childSessionId, "ses_run");
+  assert.equal(running[0].description, "Build portable ZIP");
+});
+
+test("buildBackgroundCancelNotice emits an engine-format error notice once", async () => {
+  const { buildBackgroundCancelNotice } = await import("../src/lib/subagentTelemetry.ts");
+  const now = 1_700_000_100_000;
+  const assistant: OcMessageBundle = {
+    info: {
+      id: "msg_a",
+      sessionID: "ses_parent",
+      role: "assistant",
+      agent: "orchestrator",
+      providerID: "opencode-go",
+      modelID: "deepseek-v4.1-flash",
+      time: { created: now - 90_000 },
+    } as OcMessageBundle["info"],
+    parts: [makeBgTaskPart("p1", "ses_run", now - 60_000)],
+  };
+  const n = buildBackgroundCancelNotice([assistant], "ses_run");
+  assert.ok(n);
+  assert.equal(n.parentSessionId, "ses_parent");
+  assert.equal(n.agent, "orchestrator");
+  assert.deepEqual(n.model, { providerID: "opencode-go", modelID: "deepseek-v4.1-flash" });
+  const parsed = parseBackgroundTaskNotice(n.text);
+  assert.equal(parsed?.state, "error");
+  assert.equal(parsed?.taskId, "ses_run");
+  // Once a notice exists (or for unknown/foreground children) nothing is sent.
+  const withNotice = [assistant, makeNoticeBundle("ses_run", "error", now)];
+  assert.equal(buildBackgroundCancelNotice(withNotice, "ses_run"), null);
+  assert.equal(buildBackgroundCancelNotice([assistant], "ses_unknown"), null);
+});
+
+test("collectChildSessionLabels maps every task child session to agent + description", async () => {
+  const { collectChildSessionLabels } = await import("../src/lib/subagentTelemetry.ts");
+  const assistant: OcMessageBundle = {
+    info: { id: "msg_a", sessionID: "ses_parent", role: "assistant", time: { created: 1 } } as OcMessageBundle["info"],
+    parts: [makeBgTaskPart("p1", "ses_bg", 1), makeTaskPart("p2", "tester", "Run tests", "ses_fg")],
+  };
+  const labels = collectChildSessionLabels([assistant]);
+  assert.equal(labels.ses_bg, "general: Build portable ZIP");
+  assert.equal(labels.ses_fg, "tester: Run tests");
 });

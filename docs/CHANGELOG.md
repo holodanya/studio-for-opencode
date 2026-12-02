@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **OpenCode Go multi-subscription key pool** (`server/src/opencodeGoPool.ts`,
+  `server/src/opencodeGoProxy.ts`, `plugins/opencode-go-pool.js`,
+  `ui/src/components/GoPoolPanel.tsx`): automatic failover on `401`/`402`/`429`
+  and 99% quota threshold with per-model OpenAI/Anthropic/Google wire routing,
+  active-key display in Quotas, and portable bundle packaging.
+- **Per-chat Trust Mode** (`server/src/sessionTrust.ts`,
+  `ui/src/components/ChatModeControls.tsx`): isolates `Ask`, `Auto-Review`, and
+  `Full Access` per chat (and its subagent children) so split-view chats never
+  leak permissions into each other.
+- **Rolling background subagents & workers dock**
+  (`ui/src/components/BackgroundWorkersDock.tsx`, `plugins/harness-hooks.js`,
+  `ui/src/lib/subagentTelemetry.ts`): enables async `background: true`
+  subagents by default, live pinned status dock with stop controls, and slow
+  blocking-task diagnostics.
+
+### Fixed
+
+- **Engine reload stability** (`server/src/engineReload.ts`,
+  `server/src/providers.ts`): serialized per-directory reloads, excluded root
+  workspace instance from disposal, added post-settle verification, and added a
+  10-minute removal grace for flapping local LM Studio catalog models.
+- **OpenCode Go pool resilience**: HTTP `403` from upstream or usage endpoints
+  never poisons the key pool cooldown, and concurrent key mutations during
+  background quota refreshes are preserved without race overwrites.
+- **SessionTrustApprover resilience**: non-OK reply responses release the
+  request ID for retry, and session/request caches are bounded.
+
 ## [0.1.0-beta.2] — 2026-12-01
 
 ### Fixed

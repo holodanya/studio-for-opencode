@@ -94,3 +94,18 @@ test("summarizeTodos computes completion count, active item, and percentage", ()
   assert.equal(summary.pct, 33);
   assert.equal(summary.inProgress?.content, "Step 2");
 });
+
+test("Always Allow rule for a subagent external_directory request matches later requests", async () => {
+  const { evaluateClientProjectPermission, suggestClientPermissionPattern } = await import(
+    "../src/lib/harnessHelpers.ts"
+  );
+  const dirPattern = String.raw`C:\Users\demo\AppData\Local\Temp\opencode\*`;
+  const pattern = suggestClientPermissionPattern("external_directory", [dirPattern]);
+  const rules = [
+    { id: "r1", permission: "external_directory", pattern, action: "allow" as const, createdAt: "" },
+  ];
+  const hit = evaluateClientProjectPermission(rules as never, "external_directory", [dirPattern]);
+  assert.equal(hit?.action, "allow");
+  const other = evaluateClientProjectPermission(rules as never, "external_directory", [String.raw`D:\secret\*`]);
+  assert.equal(other, null);
+});
