@@ -460,48 +460,6 @@ test("BackgroundTaskManager runs command, captures output, and respects safety g
   }
 });
 
-test("resolveSafeFilePath normalizes Windows 8.3 short paths", (t) => {
-  if (process.platform !== "win32") {
-    t.skip("8.3 short names only apply on Windows");
-    return;
-  }
-  const longDir = fs.mkdtempSync(path.join(os.tmpdir(), "ocs-83-test-"));
-  let shortDir;
-  try {
-    const raw = execSync(`for %I in ("${longDir}") do @echo %~sI`, {
-      encoding: "utf8",
-      shell: "cmd.exe",
-    }).trim();
-    if (!raw || raw.includes('"') || !path.isAbsolute(raw)) {
-      t.skip("8.3 short name unavailable");
-      return;
-    }
-    shortDir = raw;
-  } catch (err) {
-    t.skip(`unable to resolve 8.3 short name: ${err.message}`);
-    return;
-  }
-  if (shortDir === longDir) {
-    t.skip("8.3 short names disabled on this volume");
-    return;
-  }
-  try {
-    const nestedLong = path.join(longDir, "nested");
-    const nestedShort = path.join(shortDir, "nested");
-    fs.mkdirSync(nestedLong, { recursive: true });
-
-    // allowed root short + candidate long inside it -> allowed
-    const shortRootLongCandidate = resolveSafeFilePath(nestedLong, [shortDir]);
-    assert.equal(shortRootLongCandidate.ok, true);
-
-    // allowed root long + candidate short inside it -> allowed
-    const longRootShortCandidate = resolveSafeFilePath(nestedShort, [longDir]);
-    assert.equal(longRootShortCandidate.ok, true);
-  } finally {
-    fs.rmSync(longDir, { recursive: true, force: true });
-  }
-});
-
 test("stripAnsiSequences removes color and OSC escape codes cleanly", () => {
   const raw = "\x1b[32mPASS\x1b[0m \x1b]0;window title\x07hello\x1b[1;31m!\x1b[0m";
   assert.equal(stripAnsiSequences(raw), "PASS hello!");

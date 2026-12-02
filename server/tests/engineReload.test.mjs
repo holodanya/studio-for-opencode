@@ -283,20 +283,24 @@ test("EngineReloadScheduler skips verification when a session becomes active", a
     engineUrl: "http://engine.test",
     isBusy: () => busy,
     getDirectories: () => ["C:/Work/A"],
-    fetchImpl: mockFetch(calls),
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      // Flip busy immediately as the first dispose completes, before the verify timer can fire.
+      busy = true;
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
     debounceMs: 1,
     retryMs: 5,
     minReloadIntervalMs: 0,
     settleMs: 0,
     disposeGapMs: 1,
-    postDisposeVerifyMs: 60,
+    postDisposeVerifyMs: 120,
     requestTimeoutMs: 500,
   });
   try {
     scheduler.request("lmstudio-catalog");
-    await waitFor(() => calls.length === 1, 2000, "initial dispose");
-    busy = true;
-    await new Promise((resolve) => setTimeout(resolve, 130));
+    await waitFor(() => calls.length >= 1, 2000, "initial dispose");
+    await new Promise((resolve) => setTimeout(resolve, 240));
     assert.equal(calls.length, 1);
     assert.equal(scheduler.getState().verificationCount, 0);
   } finally {
@@ -308,11 +312,24 @@ test("EngineReloadScheduler never overlaps two dispose passes", async () => {
   let active = 0;
   let maxActive = 0;
   const calls = [];
+  let markFirstStarted;
+  const firstStarted = new Promise((resolve) => {
+    markFirstStarted = resolve;
+  });
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
   const slowFetch = async (url, init) => {
     calls.push({ url: String(url), method: init?.method });
     active += 1;
     maxActive = Math.max(maxActive, active);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (calls.length === 1) {
+      markFirstStarted();
+      await firstGate;
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
     active -= 1;
     return new Response("{}", { status: 200 });
   };
@@ -331,13 +348,15 @@ test("EngineReloadScheduler never overlaps two dispose passes", async () => {
   });
   try {
     scheduler.request("lmstudio-catalog");
-    await waitFor(() => calls.length === 1, 2000, "first dispose");
+    await firstStarted;
     scheduler.request("subagents-config");
     const forced = scheduler.force("manual-force");
+    releaseFirst();
     await forced;
     assert.equal(maxActive, 1, "dispose passes must never overlap");
     assert.equal(calls.length, 4, "two serialized passes over two directories");
   } finally {
+    releaseFirst();
     scheduler.stop();
   }
 });
@@ -354,16 +373,16 @@ test("EngineReloadScheduler.force cancels a pending verification", async () => {
     minReloadIntervalMs: 0,
     settleMs: 0,
     disposeGapMs: 1,
-    postDisposeVerifyMs: 80,
+    postDisposeVerifyMs: 250,
     requestTimeoutMs: 500,
   });
   try {
     scheduler.request("lmstudio-catalog");
-    await waitFor(() => calls.length === 1, 2000, "initial dispose");
+    await waitFor(() => scheduler.getState().reloadCount === 1, 2000, "initial dispose");
     const ok = await scheduler.force("manual-force");
     assert.equal(ok, true);
     assert.equal(calls.length, 2);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise((resolve) => setTimeout(resolve, 350));
     assert.equal(calls.length, 2, "force must not leave a verification timer behind");
     assert.equal(scheduler.getState().verificationCount, 0);
   } finally {
