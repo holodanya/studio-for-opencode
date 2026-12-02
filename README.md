@@ -101,6 +101,8 @@ Settings and sessions are preserved as long as the `data` folder is not
 deleted. See [docs/UPDATE.md](docs/UPDATE.md) for the full procedure,
 backup/restore, and rollback.
 
+Coming from the old OpenCode Studio portable? See [docs/MIGRATION.md](docs/MIGRATION.md) — copy your old data folder into the new one.
+
 ## Where your data lives
 
 | What | Location |

@@ -1,8 +1,11 @@
 # Updating Studio for OpenCode
 
 This guide covers updating an existing portable install. The golden rule:
+
 **never delete your `data` folder and never extract into a fresh folder while
 copying only the `.exe`.**
+
+Using the **pre-rename** portable build (the old OpenCode Studio.exe)? See [docs/MIGRATION.md](MIGRATION.md) for the one-time data migration.
 
 ## What survives an update
 
