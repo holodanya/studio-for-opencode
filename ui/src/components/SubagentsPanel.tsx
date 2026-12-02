@@ -100,8 +100,9 @@ export const SubagentsPanel: React.FC<SubagentsPanelProps> = ({
   const modelGroups = useMemo(() => {
     const recommended: Array<{ value: string; label: string }> = [
       { value: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash 1017 (OpenCode Go · 50x Cache · Discount)" },
-      { value: "opencode-go/deepseek-v4-pro", label: "DeepSeek V4 Pro (OpenCode Go · 30x Cache · Coder)" },
-      { value: "opencode-go/qwen4-max", label: "Qwen 4 Max (OpenCode Go · 20x Cache · Architect)" },
+      { value: "opencode-go/mimo-v2.6-pro", label: "MiMo-V2.6-Pro (OpenCode Go · ~3x lighter quota · Coder)" },
+      { value: "opencode-go/deepseek-v4-pro", label: "DeepSeek V4 Pro (OpenCode Go · 30x Cache · Architect)" },
+      { value: "opencode-go/qwen4-max", label: "Qwen 4 Max (OpenCode Go · priciest Go quota)" },
       { value: "opencode-go/glm-5.3", label: "GLM-5.3 (OpenCode Go · Independent Review)" },
       { value: "opencode-go/glm-5.3-flash", label: "GLM-5.3 Flash (OpenCode Go · Fast Research)" },
       { value: "opencode-go/minimax-m3", label: "MiniMax M3 (OpenCode Go · Large Pool)" },

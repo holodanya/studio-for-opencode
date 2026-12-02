@@ -77,7 +77,7 @@ const ROLE_META: Array<{
     tagline: "Parallel implementation worker with local build/test shell verification",
     toolsScope: "edit-shell",
     defaultSteps: 28,
-    defaultModel: "opencode-go/deepseek-v4-pro",
+    defaultModel: "opencode-go/mimo-v2.6-pro",
     defaultDescription:
       "Parallel implementation coder with shell verification for features, refactors, UI/backend modules, and tests inside an assigned disjoint scope.",
   },
@@ -87,7 +87,7 @@ const ROLE_META: Array<{
     tagline: "Fast senior root-cause debugging, design & security trade-off analysis",
     toolsScope: "read-only",
     defaultSteps: 22,
-    defaultModel: "opencode-go/qwen4-max",
+    defaultModel: "opencode-go/deepseek-v4-pro",
     defaultDescription:
       "Senior analyst & systems architect (read-only) for root-cause debugging, system design, concurrency/security audits.",
   },
@@ -117,7 +117,7 @@ const ROLE_META: Array<{
     tagline: "Autonomous multi-step worker for mixed read + edit + shell tasks",
     toolsScope: "full",
     defaultSteps: 28,
-    defaultModel: "opencode-go/minimax-m3",
+    defaultModel: "opencode-go/deepseek-v4.1-flash",
     defaultDescription:
       "General multi-step subagent worker for mixed research + coding + verification tasks.",
   },
@@ -137,16 +137,16 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
   {
     id: "opencode-go-smart",
     name: "OpenCode Go ($10/mo · Flash 1017 Discount + Multi-Pool)",
-    tagline: "Routes fast roles to discounted DeepSeek V4.1 Flash 1017 ($0.003/M cache) and heavy roles to DeepSeek V4 Pro, Qwen4 Max, GLM-5.3 & MiniMax M3",
+    tagline: "Routes fast roles (incl. general) to DeepSeek V4.1 Flash 1017 ($0.003/M cache), coder to MiMo-V2.6-Pro, architect to DeepSeek V4 Pro, reviewer to GLM-5.3",
     quotaNote: "Unified PC & Mac default · $10/mo flat subscription · 50x cache discount on fast roles",
     models: {
       explore: "opencode-go/deepseek-v4.1-flash",
       researcher: "opencode-go/deepseek-v4.1-flash",
-      coder: "opencode-go/deepseek-v4-pro",
-      architect: "opencode-go/qwen4-max",
+      coder: "opencode-go/mimo-v2.6-pro",
+      architect: "opencode-go/deepseek-v4-pro",
       reviewer: "opencode-go/glm-5.3",
       tester: "opencode-go/deepseek-v4.1-flash",
-      general: "opencode-go/minimax-m3",
+      general: "opencode-go/deepseek-v4.1-flash",
       "nano-coder": "opencode-go/deepseek-v4.1-flash",
     },
   },

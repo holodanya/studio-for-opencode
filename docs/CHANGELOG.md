@@ -10,10 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **OpenCode Go multi-subscription key pool** (`server/src/opencodeGoPool.ts`,
-  `server/src/opencodeGoProxy.ts`, `plugins/opencode-go-pool.js`,
-  `ui/src/components/GoPoolPanel.tsx`): automatic failover on `401`/`402`/`429`
-  and 99% quota threshold with per-model OpenAI/Anthropic/Google wire routing,
+  `server/src/opencodeGoProxy.ts`, `server/src/nanoGptFallback.ts`,
+  `plugins/opencode-go-pool.js`, `ui/src/components/GoPoolPanel.tsx`):
+  automatic failover on `401`/`402`/`429` and 99% quota threshold with per-model
+  OpenAI/Anthropic/Google wire routing, optional NanoGPT subscription fallback
+  when all Go keys are exhausted (`STUDIO_NANOGPT_FALLBACK=0` to opt out),
   active-key display in Quotas, and portable bundle packaging.
+- **Quota-rebalanced OpenCode Go subagent preset** (`server/src/subagents.ts`,
+  `ui/src/components/SubagentsPanel.tsx`): routes `coder` to `MiMo-V2.6-Pro`,
+  `architect` to `DeepSeek V4 Pro`, `general` to `DeepSeek V4.1 Flash`, and
+  keeps `reviewer` on `GLM-5.3` to reduce monthly Go quota burn.
 - **Per-chat Trust Mode** (`server/src/sessionTrust.ts`,
   `ui/src/components/ChatModeControls.tsx`): isolates `Ask`, `Auto-Review`, and
   `Full Access` per chat (and its subagent children) so split-view chats never
