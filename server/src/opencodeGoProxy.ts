@@ -7,6 +7,7 @@ import {
   markGoPoolKeyExhausted,
   pickGoPoolKey,
 } from "./opencodeGoPool.js";
+import { tryNanoGptFallback, type NanoGptFallbackOptions } from "./nanoGptFallback.js";
 
 /**
  * Local OpenCode Go failover proxy.
@@ -25,12 +26,16 @@ export interface OpenCodeGoProxyOptions {
   upstreamBase?: string;
   /** Defaults to global fetch-compatible console logging. */
   log?: (line: string) => void;
+  /** NanoGPT fallback when every Go key is exhausted/rejected or Go is unreachable. */
+  nanoGpt?: NanoGptFallbackOptions;
 }
 
 const DEFAULT_UPSTREAM = "https://opencode.ai/inference/go";
 const MAX_ERROR_BODY = 64 * 1024;
 const RETRYABLE_STATUS = new Set([401, 402, 403, 429]);
 const DEFAULT_EXHAUST_MS = 5 * 60_000;
+/** Failures after which the NanoGPT fallback is tried (403 is request-specific, so it is not). */
+const FALLBACK_STATUS = new Set([401, 402, 429]);
 
 function isRetryable(status: number): boolean {
   return RETRYABLE_STATUS.has(status);
@@ -142,6 +147,12 @@ export async function proxyOpenCodeGo(
   for (let attempt = 0; attempt < 6; attempt++) {
     const key = pickGoPoolKey(attempted);
     if (!key) {
+      if (
+        (!lastFailure || FALLBACK_STATUS.has(lastFailure.status)) &&
+        (await tryNanoGptFallback(req, res, subPath, body, log, options.nanoGpt))
+      ) {
+        return;
+      }
       if (lastFailure) {
         res.writeHead(lastFailure.status, {
           "content-type": "application/json; charset=utf-8",
@@ -312,6 +323,13 @@ export async function proxyOpenCodeGo(
 
     lastNetworkError = result.error;
     log(`key=${key.id} network error: ${result.error}`);
+  }
+
+  if (
+    (!lastFailure || FALLBACK_STATUS.has(lastFailure.status)) &&
+    (await tryNanoGptFallback(req, res, subPath, body, log, options.nanoGpt))
+  ) {
+    return;
   }
 
   if (lastFailure) {

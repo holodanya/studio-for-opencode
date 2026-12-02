@@ -62,6 +62,7 @@ or from source.
 | `STUDIO_PROJECTS_ROOT` | `Documents\OpenCode Projects` | Root folder for managed projects. |
 | `STUDIO_NO_SPAWN_ENGINE` | unset | Set to `1` to attach to an already-running engine. |
 | `STUDIO_BACKGROUND_SUBAGENTS` | `1` (enabled) | Set to `0` to disable async `background: true` subagents. |
+| `STUDIO_NANOGPT_FALLBACK` | `1` (enabled) | Set to `0` to disable NanoGPT subscription fallback when OpenCode Go keys are exhausted. |
 | `MEMORY_AI_DIR` | `%USERPROFILE%\\Memory AI` | Optional path to a local memory database directory. |
 
 Advanced/optional (voice, queue, skills, Tailscale, peers): `STUDIO_SKILLS_DIR`,
@@ -118,6 +119,13 @@ subscription key. Adding two or more keys automatically enables local failover:
   poisoning the pool cooldown.
 - Keys are stored locally in `data\state\opencode-go-pool.json` (portable) or
   `state\opencode-go-pool.json` (dev) and are always masked in API/UI responses.
+- **NanoGPT subscription fallback:** if every pooled OpenCode Go key is
+  exhausted (`401`/`402`/`429`) or Go is unreachable, and a `nano-gpt` key is
+  configured in OpenCode's auth store, the proxy replays OpenAI chat
+  (`/v1legacy/chat/completions`) and Anthropic messages (`/v1/messages`) once
+  against the equivalent NanoGPT subscription model (tagged with
+  `x-studio-fallback: nano-gpt`). HTTP `403` never falls back. Set
+  `STUDIO_NANOGPT_FALLBACK=0` to disable.
 
 ## Engine binary placement
 

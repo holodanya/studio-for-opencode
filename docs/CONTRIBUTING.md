@@ -53,7 +53,7 @@ The project targets Windows, and development is done on Windows 10/11 x64.
 | `npm run typecheck` | Type-check all packages. |
 | `npm test` | Run server + UI test suites. |
 | `npm run verify` | Run full typecheck + server & UI tests. |
-| `npm --prefix server test` | Run server tests (68 tests). |
+| `npm --prefix server test` | Run server tests (73 tests). |
 | `npm --prefix ui test` | Run UI tests (95 tests). |
 | `npm run release:win` | Build the portable Windows ZIP. |
 
@@ -67,7 +67,7 @@ The project targets Windows, and development is done on Windows 10/11 x64.
 
 ## Tests
 
-- The test baseline is green: server has 68 tests, UI has 95 tests (163 total).
+- The test baseline is green: server has 73 tests, UI has 95 tests (168 total).
 - Run `npm run verify` (`typecheck` + `test`) before opening a pull request.
 - Add or update tests when you change behavior.
 

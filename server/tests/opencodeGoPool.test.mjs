@@ -4,6 +4,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+
+// Existing pool tests must never reach the real NanoGPT fallback; the fallback tests opt in explicitly.
+process.env.STUDIO_NANOGPT_FALLBACK = "0";
 import {
   addGoPoolKey,
   clearGoPoolCooldowns,
