@@ -34,10 +34,22 @@ export interface ProviderLocalUsage {
   cacheHitPct: number;
 }
 
+export interface QuotaProbeOverrides {
+  /** Raw key currently selected by the OpenCode Go pool (server-side only). */
+  opencodeGo?: {
+    id: string;
+    label: string;
+    maskedKey: string;
+    key: string;
+  } | null;
+}
+
 export interface ProviderQuotaCard {
   providerId: string;
   name: string;
   machineName: string;
+  /** Which pooled subscription these windows belong to (OpenCode Go only). */
+  activeSubscription?: { id: string; label: string; maskedKey: string } | null;
   connected: boolean;
   authType: "api" | "oauth" | "local" | "free" | "unknown";
   plan: string | null;
@@ -527,7 +539,7 @@ export function parseVeniceQuota(
 
 // === Auth loading (strictly in-process, never serialized or logged) ===
 
-function loadOpenCodeAuthEntries(): Record<string, StoredAuthEntry> {
+export function loadOpenCodeAuthEntries(): Record<string, StoredAuthEntry> {
   const home = os.homedir();
   const candidates = [
     process.env.XDG_DATA_HOME ? path.join(process.env.XDG_DATA_HOME, "opencode", "auth.json") : null,
@@ -652,7 +664,8 @@ async function probeProvider(
   providerMeta: { name?: string; models?: Record<string, unknown> } | undefined,
   auth: StoredAuthEntry | undefined,
   localUsage: ProviderLocalUsage,
-  machineName: string
+  machineName: string,
+  activeGoKey?: QuotaProbeOverrides["opencodeGo"]
 ): Promise<ProviderQuotaCard> {
   const name = PROVIDER_DISPLAY_NAMES[providerId] || providerMeta?.name || providerId;
   const billingUrl = BILLING_URLS[providerId] || null;
@@ -687,7 +700,14 @@ async function probeProvider(
   }
 
   if (providerId === "opencode-go") {
-    const key = auth?.key;
+    const key = activeGoKey?.key || auth?.key;
+    const activeSubscription = activeGoKey
+      ? {
+          id: activeGoKey.id,
+          label: activeGoKey.label,
+          maskedKey: activeGoKey.maskedKey,
+        }
+      : null;
     if (key) {
       const res = await fetchJsonWithTimeout("https://opencode.ai/zen/go/v1/usage", {
         headers: {
@@ -703,6 +723,7 @@ async function probeProvider(
             providerId,
             name,
             machineName,
+            activeSubscription,
             connected: true,
             authType: "api",
             plan: parsed.plan || "Go Subscription",
@@ -719,6 +740,7 @@ async function probeProvider(
         providerId,
         name,
         machineName,
+        activeSubscription,
         connected: true,
         authType: "api",
         plan: "Go Subscription",
@@ -936,14 +958,25 @@ async function probeProvider(
   };
 }
 
-let cachedSnapshot: { at: number; data: QuotasSnapshot } | null = null;
+let cachedSnapshot: {
+  at: number;
+  data: QuotasSnapshot;
+  goActiveId: string | null;
+} | null = null;
 const CACHE_TTL_MS = 30_000;
 
 export async function collectQuotas(
   cfg: StudioConfig,
-  force = false
+  force = false,
+  overrides?: QuotaProbeOverrides
 ): Promise<QuotasSnapshot> {
-  if (!force && cachedSnapshot && Date.now() - cachedSnapshot.at < CACHE_TTL_MS) {
+  const goActiveId = overrides?.opencodeGo?.id ?? null;
+  if (
+    !force &&
+    cachedSnapshot &&
+    cachedSnapshot.goActiveId === goActiveId &&
+    Date.now() - cachedSnapshot.at < CACHE_TTL_MS
+  ) {
     return cachedSnapshot.data;
   }
 
@@ -982,7 +1015,8 @@ export async function collectQuotas(
         metaById.get(pid),
         authMap[pid] || (pid === "opencode-go" ? authMap["opencode"] : undefined),
         localUsageMap.get(pid) || emptyLocalUsage(),
-        cfg.machineName
+        cfg.machineName,
+        pid === "opencode-go" ? overrides?.opencodeGo : undefined
       )
     )
   );
@@ -1015,6 +1049,6 @@ export async function collectQuotas(
     },
   };
 
-  cachedSnapshot = { at: Date.now(), data: snapshot };
+  cachedSnapshot = { at: Date.now(), data: snapshot, goActiveId };
   return snapshot;
 }

@@ -172,6 +172,8 @@ export interface SessionPrefs {
   model?: SelectedModel | null;
   reasoningEffort?: string;
   agent?: string;
+  /** Per-chat trust mode (Full Access is auto-approved by the gateway for this chat only). */
+  trustMode?: TrustMode;
   /** Legacy single auto-compact field (only applied when `model` matches). */
   autoCompact?: AutoCompactSettings;
   /** Per-model auto-compact settings keyed by `providerID/modelID`. */
@@ -574,6 +576,7 @@ export interface ProviderQuotaCard {
   providerId: string;
   name: string;
   machineName: string;
+  activeSubscription?: { id: string; label: string; maskedKey: string } | null;
   connected: boolean;
   authType: "api" | "oauth" | "local" | "free" | "unknown";
   plan: string | null;
@@ -597,6 +600,39 @@ export interface QuotasSnapshot {
     tokens7d: number;
     cachedRead7d: number;
     cacheHitPct: number;
+  };
+}
+
+export interface GoPoolKeyView {
+  id: string;
+  label: string;
+  maskedKey: string;
+  active: boolean;
+  plan: string | null;
+  windows: QuotaWindow[];
+  note: string | null;
+  exhaustedUntil: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface GoPoolStatus {
+  enabled: boolean;
+  thresholdPct: number;
+  activeId: string | null;
+  keys: GoPoolKeyView[];
+  lastRefreshAt: string | null;
+  nextResetAt: string | null;
+}
+
+export interface GoPoolResponse {
+  ok: boolean;
+  pool: GoPoolStatus;
+  reload: {
+    pendingReasons: string[];
+    busy: boolean;
+    lastReloadAt?: number | null;
+    reloadCount?: number;
   };
 }
 

@@ -61,6 +61,7 @@ $required = @(
   $enginePath,
   (Join-Path $StudioRoot "plugins\policy.mjs"),
   (Join-Path $StudioRoot "plugins\sanitize-output.js"),
+  (Join-Path $StudioRoot "plugins\opencode-go-pool.js"),
   (Join-Path $StudioRoot "config\opencode.portable.json"),
   (Join-Path $StudioRoot "config\STUDIO_INSTRUCTIONS.portable.md")
 )
@@ -190,6 +191,7 @@ Copy-Item -Path (Join-Path $StudioRoot "ui\dist\*") -Destination (Join-Path $bun
 Copy-Item -Path (Join-Path $StudioRoot "engine\opencode.exe") -Destination (Join-Path $bundleStudio "engine\opencode.exe") -Force
 Copy-Item -Path (Join-Path $StudioRoot "plugins\policy.mjs") -Destination (Join-Path $bundleStudio "plugins\policy.mjs") -Force
 Copy-Item -Path (Join-Path $StudioRoot "plugins\sanitize-output.js") -Destination (Join-Path $bundleStudio "plugins\sanitize-output.js") -Force
+Copy-Item -Path (Join-Path $StudioRoot "plugins\opencode-go-pool.js") -Destination (Join-Path $bundleStudio "plugins\opencode-go-pool.js") -Force
 Copy-Item -Path (Join-Path $StudioRoot "config\opencode.portable.json") -Destination (Join-Path $bundleStudio "config\opencode.portable.json") -Force
 Copy-Item -Path (Join-Path $StudioRoot "config\STUDIO_INSTRUCTIONS.portable.md") -Destination (Join-Path $bundleStudio "config\STUDIO_INSTRUCTIONS.portable.md") -Force
 

@@ -16,7 +16,13 @@ import {
   Columns2,
   RectangleHorizontal,
 } from "lucide-react";
-import { ProviderQuotaCard, QuotasSnapshot, QuotaWindow } from "../lib/types";
+import { getStudioApi } from "../lib/api";
+import {
+  GoPoolStatus,
+  ProviderQuotaCard,
+  QuotasSnapshot,
+  QuotaWindow,
+} from "../lib/types";
 import {
   clampQuotaCardHeight,
   DEFAULT_QUOTA_LAYOUT,
@@ -39,6 +45,34 @@ interface QuotasPanelProps {
 
 interface MergedProviderCard extends ProviderQuotaCard {
   machines: string[];
+}
+
+/**
+ * Old Studio servers return the auth key's windows in the quotas snapshot even
+ * when the pool's active key is different. If the server did not provide
+ * `activeSubscription`, enrich the card from the live pool status so the
+ * Quotas tab always reflects the key that will actually serve the next turn.
+ */
+function enrichGoQuotaCard(
+  card: ProviderQuotaCard,
+  pool: GoPoolStatus | null
+): ProviderQuotaCard {
+  if (card.providerId !== "opencode-go" || card.activeSubscription || !pool?.enabled) {
+    return card;
+  }
+  const active = pool.keys.find((k) => k.active);
+  if (!active) return card;
+  return {
+    ...card,
+    windows: active.windows.length > 0 ? active.windows : card.windows,
+    plan: active.plan || card.plan,
+    note: active.note ?? card.note,
+    activeSubscription: {
+      id: active.id,
+      label: active.label,
+      maskedKey: active.maskedKey,
+    },
+  };
 }
 
 function formatCompact(n: number | null): string {
@@ -144,6 +178,10 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
   } | null>(null);
   const [resizingId, setResizingId] = useState<string | null>(null);
   const [isWideGrid, setIsWideGrid] = useState(false);
+  const [goPoolByMachine, setGoPoolByMachine] = useState<{
+    local: GoPoolStatus | null;
+    peer: GoPoolStatus | null;
+  }>({ local: null, peer: null });
 
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -173,15 +211,45 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  // The quota snapshot is served per provider; the pool status is the source of
+  // truth for which subscription key is active. Fetch both machines so the
+  // Quotas tab can show the active key even on older server builds.
+  useEffect(() => {
+    let cancelled = false;
+    const loadGoPools = async () => {
+      const [local, peer] = await Promise.all([
+        getStudioApi("local")
+          .getGoPool()
+          .then((r) => r.pool)
+          .catch(() => null),
+        getStudioApi("peer")
+          .getGoPool()
+          .then((r) => r.pool)
+          .catch(() => null),
+      ]);
+      if (!cancelled) setGoPoolByMachine({ local, peer });
+    };
+    void loadGoPools();
+    const timer = setInterval(loadGoPools, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
   const { mergedCards, totals } = useMemo(() => {
     const byId = new Map<string, MergedProviderCard>();
-    const snapshots = [localQuotas, peerQuotas].filter(
-      (s): s is QuotasSnapshot => Boolean(s)
+    const snapshots = [
+      localQuotas ? { snap: localQuotas, pool: goPoolByMachine.local } : null,
+      peerQuotas ? { snap: peerQuotas, pool: goPoolByMachine.peer } : null,
+    ].filter(
+      (x): x is { snap: QuotasSnapshot; pool: GoPoolStatus | null } => Boolean(x)
     );
 
-    for (const snap of snapshots) {
+    for (const { snap, pool } of snapshots) {
       const mLabel = shortMachine(snap.machineName);
-      for (const p of snap.providers) {
+      for (const rawCard of snap.providers) {
+        const p = enrichGoQuotaCard(rawCard, pool);
         const existing = byId.get(p.providerId);
         if (!existing) {
           byId.set(p.providerId, {
@@ -202,6 +270,9 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
             existing.plan = p.plan || existing.plan;
             existing.status = p.status;
             existing.note = p.note;
+          }
+          if (p.activeSubscription) {
+            existing.activeSubscription = p.activeSubscription;
           }
           if (p.loadedModels?.length) {
             existing.loadedModels = Array.from(
@@ -274,7 +345,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
         cacheHitPct: gross > 0 ? Math.round((cached7d / gross) * 1000) / 10 : 0,
       },
     };
-  }, [localQuotas, peerQuotas, layoutPrefs.order]);
+  }, [localQuotas, peerQuotas, layoutPrefs.order, goPoolByMachine]);
 
   const currentCardIds = useMemo(
     () => mergedCards.map((c) => c.providerId),
@@ -613,6 +684,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                               }`}
                             >
                               · {card.plan}
+                              {card.activeSubscription ? ` · ${card.activeSubscription.label}` : ""}
                             </span>
                           )}
                         </div>
@@ -630,6 +702,14 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                             <span className="px-1.5 py-0.2 rounded bg-white/[0.04] border border-white/[0.06] font-mono text-[9.5px] text-slate-400">
                               {card.machines.join(" · ")}
                             </span>
+                            {card.activeSubscription && (
+                              <span
+                                className="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 font-mono text-[9.5px] text-cyan-200 truncate max-w-[220px]"
+                                title={`Active: ${card.activeSubscription.label} · ${card.activeSubscription.maskedKey}`}
+                              >
+                                Active: {card.activeSubscription.label} · {card.activeSubscription.maskedKey}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>

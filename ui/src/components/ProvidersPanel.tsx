@@ -22,6 +22,7 @@ import {
 } from "../lib/types";
 import { getOcApi, getStudioApi } from "../lib/api";
 import { openExternalUrl } from "../lib/openExternal";
+import { GoPoolPanel } from "./GoPoolPanel";
 
 const TOP_USEFUL_PROVIDERS: Array<{ id: string; tag: string; hint: string }> = [
   { id: "opencode", tag: "Built-in Free", hint: "Free OpenCode Zen models — works out of the box, no API key needed" },
@@ -516,11 +517,12 @@ export const ProvidersPanel: React.FC<ProvidersPanelProps> = ({
               : oauthMethods;
           const modelCount = Object.keys(prov.models || {}).length;
           const isLocal = prov.id === "lmstudio";
+          const isOpenCodeGo = prov.id === "opencode-go";
 
           return (
             <div
               key={prov.id}
-              className={`p-3 rounded-xl border transition-colors ${
+              className={`min-w-0 p-3 rounded-xl border transition-colors ${
                 isConnected
                   ? "bg-[#131924] border-emerald-500/25"
                   : "bg-[#12151d] border-[#1f2532]"
@@ -584,19 +586,21 @@ export const ProvidersPanel: React.FC<ProvidersPanelProps> = ({
                   );
                 })}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingKeyFor(editingKeyFor === prov.id ? null : prov.id);
-                    setApiKeyDraft("");
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#191f2d] hover:bg-[#232c40] border border-[#2a3347] text-[11px] text-slate-200 cursor-pointer"
-                >
-                  <KeyRound className="w-3 h-3 text-amber-400" />
-                  {isConnected ? "Update Key" : "API Key"}
-                </button>
+                {!isOpenCodeGo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingKeyFor(editingKeyFor === prov.id ? null : prov.id);
+                      setApiKeyDraft("");
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#191f2d] hover:bg-[#232c40] border border-[#2a3347] text-[11px] text-slate-200 cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3 text-amber-400" />
+                    {isConnected ? "Update Key" : "API Key"}
+                  </button>
+                )}
 
-                {isConnected && !isLocal && (
+                {isConnected && !isLocal && !isOpenCodeGo && (
                   <button
                     type="button"
                     onClick={async () => {
@@ -613,7 +617,7 @@ export const ProvidersPanel: React.FC<ProvidersPanelProps> = ({
                 )}
               </div>
 
-              {editingKeyFor === prov.id && (
+              {!isOpenCodeGo && editingKeyFor === prov.id && (
                 <div className="mt-2.5 flex gap-1.5">
                   <input
                     type="password"
@@ -639,6 +643,8 @@ export const ProvidersPanel: React.FC<ProvidersPanelProps> = ({
                   </button>
                 </div>
               )}
+
+              {isOpenCodeGo && <GoPoolPanel machine={machine} />}
             </div>
           );
         })}

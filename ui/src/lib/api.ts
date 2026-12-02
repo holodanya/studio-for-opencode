@@ -9,6 +9,7 @@ import {
   BackgroundTaskSummary,
   FileTreeNode,
   GitDiffSummary,
+  GoPoolResponse,
   HarnessHooksConfig,
   HookExecutionEntry,
   LspBinaryInfo,
@@ -227,6 +228,42 @@ export function getStudioApi(machine: MachineTarget = "local") {
           reloadCount: number;
         };
       }>(`${base}/engine/reload`, { timeoutMs: 8_000 }),
+
+    // OpenCode Go multi-subscription pool
+    getGoPool: () =>
+      reqJson<GoPoolResponse>(`${base}/opencode-go/pool`, { timeoutMs: 10_000 }),
+    refreshGoPool: () =>
+      reqJson<GoPoolResponse>(`${base}/opencode-go/pool/refresh`, {
+        method: "POST",
+        timeoutMs: 30_000,
+      }),
+    clearGoPoolCooldowns: () =>
+      reqJson<GoPoolResponse>(`${base}/opencode-go/pool/clear-cooldowns`, {
+        method: "POST",
+        timeoutMs: 15_000,
+      }),
+    addGoPoolKey: (label: string, key: string) =>
+      reqJson<GoPoolResponse>(`${base}/opencode-go/pool/keys`, {
+        method: "POST",
+        body: JSON.stringify({ label, key }),
+        timeoutMs: 20_000,
+      }),
+    removeGoPoolKey: (id: string) =>
+      reqJson<GoPoolResponse>(
+        `${base}/opencode-go/pool/keys/${encodeURIComponent(id)}`,
+        { method: "DELETE", timeoutMs: 15_000 }
+      ),
+    preferGoPoolKey: (id: string) =>
+      reqJson<GoPoolResponse>(
+        `${base}/opencode-go/pool/keys/${encodeURIComponent(id)}/prefer`,
+        { method: "POST", timeoutMs: 15_000 }
+      ),
+    setGoPoolEnabled: (enabled: boolean) =>
+      reqJson<GoPoolResponse>(`${base}/opencode-go/pool/enabled`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled }),
+        timeoutMs: 20_000,
+      }),
     listProjects: () => reqJson<{ root: string; projects: ProjectInfo[] }>(`${base}/projects`),
     createProject: (payload: string | {
       name: string;
@@ -268,6 +305,7 @@ export function getStudioApi(machine: MachineTarget = "local") {
       model?: SelectedModel | null;
       reasoningEffort?: string;
       agent?: string;
+      trustMode?: TrustMode;
       autoCompact?: { enabled: boolean; thresholdPct: number };
       autoCompactByModel?: Record<string, { enabled: boolean; thresholdPct: number }>;
     }) =>
