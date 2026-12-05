@@ -88,6 +88,7 @@ export type SubagentRoleId =
   | "explore"
   | "researcher"
   | "coder"
+  | "senior-coder"
   | "architect"
   | "reviewer"
   | "tester"
@@ -108,6 +109,8 @@ export interface SubagentRoleConfig {
   tagline: string;
   toolsScope: "read-only" | "web-docs" | "edit-only" | "edit-shell" | "shell-test" | "full";
   model: string;
+  /** Optional provider/model variant (e.g. reasoning effort) supplied by the server. */
+  variant?: string;
   steps: number;
   description: string;
 }
@@ -167,7 +170,34 @@ export interface AutoCompactSettings {
   thresholdPct: number;
 }
 
-export interface SessionPrefs {
+/** Per-chat tool filter preset. */
+export type ChatToolsPreset = "all" | "no-mcp" | "lite" | "custom";
+
+export interface ToolsCatalogMcpServer {
+  name: string;
+  status: string;
+  prefix: string;
+}
+
+export interface ToolsCatalogGroup {
+  id: string;
+  label: string;
+  patterns: string[];
+}
+
+/** Catalog of MCP servers / tool groups used to build per-chat tool filters. */
+export interface ToolsCatalog {
+  mcpServers: ToolsCatalogMcpServer[];
+  groups: ToolsCatalogGroup[];
+}
+
+/** Tool-filter fields persisted alongside the rest of a chat's preferences. */
+export interface ChatToolsPreferences {
+  toolsPreset?: ChatToolsPreset;
+  disabledTools?: string[];
+}
+
+export interface SessionPrefs extends ChatToolsPreferences {
   sessionId: string;
   model?: SelectedModel | null;
   reasoningEffort?: string;
@@ -178,6 +208,12 @@ export interface SessionPrefs {
   autoCompact?: AutoCompactSettings;
   /** Per-model auto-compact settings keyed by `providerID/modelID`. */
   autoCompactByModel?: Record<string, AutoCompactSettings>;
+  /**
+   * Internal bookkeeping flag: this session has ever had a per-message `tools` map with
+   * `false` entries applied. Once true it is never cleared; it tells the transport that
+   * an unrestricted prompt must first emit a true-only reset map to clear sticky denies.
+   */
+  toolsFilterApplied?: boolean;
   updatedAt: number;
 }
 

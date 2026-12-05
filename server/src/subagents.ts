@@ -4,6 +4,7 @@ export type SubagentRoleId =
   | "explore"
   | "researcher"
   | "coder"
+  | "senior-coder"
   | "architect"
   | "reviewer"
   | "tester"
@@ -26,6 +27,8 @@ export interface SubagentRoleConfig {
   model: string;
   steps: number;
   description: string;
+  /** Optional per-role model variant (e.g. "thinking") already present in config. */
+  variant?: string;
 }
 
 export interface SubagentPresetDef {
@@ -74,12 +77,22 @@ const ROLE_META: Array<{
   {
     id: "coder",
     label: "Coder",
-    tagline: "Parallel implementation worker with local build/test shell verification",
+    tagline: "Default parallel coder (DeepSeek V4.1 Flash high · ~4-5x lighter Go quota)",
     toolsScope: "edit-shell",
-    defaultSteps: 28,
-    defaultModel: "opencode-go/mimo-v2.6-pro",
+    defaultSteps: 32,
+    defaultModel: "opencode-go/deepseek-v4.1-flash",
     defaultDescription:
       "Parallel implementation coder with shell verification for features, refactors, UI/backend modules, and tests inside an assigned disjoint scope.",
+  },
+  {
+    id: "senior-coder",
+    label: "Senior Coder",
+    tagline: "Escalation-only heavy coder (max 1 in flight · DeepSeek V4 Pro low)",
+    toolsScope: "edit-shell",
+    defaultSteps: 32,
+    defaultModel: "opencode-go/deepseek-v4-pro",
+    defaultDescription:
+      "Escalation-only senior implementation coder (max 1 in flight) when coder fails twice on a slice or for genuinely complex concurrency/security/core refactors.",
   },
   {
     id: "architect",
@@ -136,13 +149,14 @@ const ROLE_META: Array<{
 export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
   {
     id: "opencode-go-smart",
-    name: "OpenCode Go ($10/mo · Flash 1017 Discount + Multi-Pool)",
-    tagline: "Routes fast roles (incl. general) to DeepSeek V4.1 Flash 1017 ($0.003/M cache), coder to MiMo-V2.6-Pro, architect to DeepSeek V4 Pro, reviewer to GLM-5.3",
-    quotaNote: "Unified PC & Mac default · $10/mo flat subscription · 50x cache discount on fast roles",
+    name: "OpenCode Go ($10/mo · Flash 1017 Default + V4 Pro Escalation)",
+    tagline: "Routes parallel coder & fast roles to DeepSeek V4.1 Flash 1017 ($0.003/M cache), escalation senior-coder & architect to DeepSeek V4 Pro, reviewer to GLM-5.3",
+    quotaNote: "Unified PC & Mac default · $10/mo flat subscription · protects weekly Go quota (~4-5x lighter parallel coding)",
     models: {
       explore: "opencode-go/deepseek-v4.1-flash",
       researcher: "opencode-go/deepseek-v4.1-flash",
-      coder: "opencode-go/mimo-v2.6-pro",
+      coder: "opencode-go/deepseek-v4.1-flash",
+      "senior-coder": "opencode-go/deepseek-v4-pro",
       architect: "opencode-go/deepseek-v4-pro",
       reviewer: "opencode-go/glm-5.3",
       tester: "opencode-go/deepseek-v4.1-flash",
@@ -158,7 +172,8 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
     models: {
       explore: "venice/qwen-3-8-flash",
       researcher: "venice/deepseek-v4-1-flash-1017",
-      coder: "nano-gpt/deepseek/deepseek-v4-pro-0813",
+      coder: "venice/deepseek-v4-1-flash-1017",
+      "senior-coder": "nano-gpt/deepseek/deepseek-v4-pro-0813",
       architect: "venice/qwen-4-max",
       reviewer: "venice/z-ai-glm-5-3",
       tester: "venice/qwen-3-8-flash",
@@ -174,7 +189,8 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
     models: {
       explore: "google/gemini-3.8-flash",
       researcher: "google/gemini-3.8-flash",
-      coder: "nano-gpt/deepseek/deepseek-v4-pro-0813",
+      coder: "google/gemini-3.8-flash",
+      "senior-coder": "nano-gpt/deepseek/deepseek-v4-pro-0813",
       architect: "google/gemini-4-hydrogen",
       reviewer: "venice/z-ai-glm-5-3",
       tester: "google/gemini-3.5-flash-lite",
@@ -190,7 +206,8 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
     models: {
       explore: "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
       researcher: "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
-      coder: "nano-gpt/deepseek/deepseek-v4-pro-0813",
+      coder: "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
+      "senior-coder": "nano-gpt/deepseek/deepseek-v4-pro-0813",
       architect: "nano-gpt/deepseek/deepseek-v4-pro-0813",
       reviewer: "nano-gpt/z-ai/glm-5.3",
       tester: "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
@@ -206,7 +223,8 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
     models: {
       explore: "opencode/deepseek-v4.1-flash-free",
       researcher: "opencode/deepseek-v4.1-flash-free",
-      coder: "opencode/mimo-v2.6-flash-free",
+      coder: "opencode/deepseek-v4.1-flash-free",
+      "senior-coder": "opencode/mimo-v2.6-flash-free",
       architect: "opencode/deepseek-v4.1-flash-free",
       reviewer: "opencode/mimo-v2.6-flash-free",
       tester: "opencode/deepseek-v4.1-flash-free",
@@ -217,12 +235,13 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
   {
     id: "max-quality",
     name: "Max Quality (Hybrid)",
-    tagline: "Thinking models for Architect & Reviewer, DeepSeek V4 Pro for Coder, GPT-5.4 Mini for General",
+    tagline: "Thinking models for Architect & Reviewer, DeepSeek V4 Pro for Coder & Senior Coder, GPT-5.4 Mini for General",
     quotaNote: "Mostly NanoGPT Pro + light OpenAI Plus on General",
     models: {
       explore: "nano-gpt/deepseek/deepseek-v4.1-flash",
       researcher: "nano-gpt/deepseek/deepseek-v4.1-flash",
       coder: "nano-gpt/deepseek/deepseek-v4-pro-0813",
+      "senior-coder": "nano-gpt/deepseek/deepseek-v4-pro-0813:thinking",
       architect: "nano-gpt/deepseek/deepseek-v4-pro-0813:thinking",
       reviewer: "nano-gpt/z-ai/glm-5.3:thinking",
       tester: "nano-gpt/deepseek/deepseek-v4.1-flash",
@@ -283,6 +302,9 @@ export function getSubagentsConfig(cfg: StudioConfig): SubagentsConfigResponse {
       model,
       steps,
       description,
+      ...(typeof entry.variant === "string" && entry.variant.trim()
+        ? { variant: entry.variant.trim().slice(0, 80) }
+        : {}),
     };
   });
 

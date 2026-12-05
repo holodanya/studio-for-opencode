@@ -69,6 +69,13 @@ import {
   UpdateSubagentsPayload,
 } from "./subagents.js";
 import {
+  buildToolsCatalog,
+  checkToolsResetSafety,
+  mergeSessionPrefs,
+  validateSessionPrefsPatch,
+  withSessionPrefsDefaults,
+} from "./sessionPrefs.js";
+import {
   closeMemoryBridge,
   deleteMemory,
   getMemoryHealth,
@@ -234,6 +241,14 @@ function createSessionTrustLookup(cfg: StudioConfig): (sessionId: string) => Tru
     }
     return normalizeTrustMode(cache[sessionId]?.trustMode);
   };
+}
+
+/** MCP display names only from the already-generated runtime config (never values). */
+function readConfiguredMcpNames(cfg: StudioConfig): string[] {
+  const raw = readJsonSafe<{ mcp?: Record<string, unknown> }>(cfg.opencodeConfigPath, {});
+  return raw.mcp && typeof raw.mcp === "object" && !Array.isArray(raw.mcp)
+    ? Object.keys(raw.mcp)
+    : [];
 }
 
 export interface StudioRuntimeDeps {
@@ -531,7 +546,9 @@ export function createStudioRequestHandler(
                 reload.request("opencode-go-auth");
               }
             }
-            if (pool.keys.length >= 2 && pool.enabled) {
+            const poolActive = pool.enabled && pool.keys.length > 0;
+            const pluginChanged = syncGoPoolPluginRegistration(cfg, poolActive);
+            if (pluginChanged || (pool.keys.length >= 2 && pool.enabled)) {
               reload.request("opencode-go-pool-enabled");
             }
             sendJson(res, 200, {
@@ -578,7 +595,11 @@ export function createStudioRequestHandler(
           try {
             const wasEnabled = getGoPoolStatus().enabled;
             const pool = removeGoPoolKey(id);
-            if (wasEnabled && !pool.enabled) {
+            const pluginChanged = syncGoPoolPluginRegistration(
+              cfg,
+              pool.enabled && pool.keys.length > 0
+            );
+            if (pluginChanged || (wasEnabled && !pool.enabled)) {
               reload.request("opencode-go-pool-disabled");
             }
             sendJson(res, 200, {
@@ -598,6 +619,7 @@ export function createStudioRequestHandler(
           const body = await readJsonBody<{ enabled?: boolean }>(req);
           try {
             const pool = setGoPoolEnabled(body.enabled === true);
+            syncGoPoolPluginRegistration(cfg, pool.enabled && pool.keys.length > 0);
             reload.request(
               pool.enabled ? "opencode-go-pool-enabled" : "opencode-go-pool-disabled"
             );
@@ -994,6 +1016,27 @@ export function createStudioRequestHandler(
           return;
         }
 
+        if (pathname === "/api/studio/tools-catalog" && req.method === "GET") {
+          const directory = (url.searchParams.get("directory") || "").trim();
+          const catalog = await buildToolsCatalog(directory || null, {
+            engineUrl: engine.engineUrl,
+            configuredNames: readConfiguredMcpNames(cfg),
+          });
+          sendJson(res, 200, catalog);
+          return;
+        }
+
+        if (pathname === "/api/studio/tools-reset-safety" && req.method === "GET") {
+          const directory = (url.searchParams.get("directory") || "").trim();
+          // Read-only probe of the project's effective fallback config. Only the
+          // boolean is returned; raw config/auth errors are never exposed.
+          const safe = await checkToolsResetSafety(directory || null, {
+            engineUrl: engine.engineUrl,
+          });
+          sendJson(res, 200, { safe });
+          return;
+        }
+
         if (pathname === "/api/studio/session-prefs" && req.method === "GET") {
           const sid = (url.searchParams.get("sessionId") || "").trim();
           if (!sid) {
@@ -1009,106 +1052,40 @@ export function createStudioRequestHandler(
             store.sessions && typeof store.sessions === "object"
               ? (store.sessions[sid] ?? null)
               : null;
-          sendJson(res, 200, { prefs: entry });
+          sendJson(res, 200, { prefs: withSessionPrefsDefaults(entry) });
           return;
         }
 
         if (pathname === "/api/studio/session-prefs" && req.method === "PUT") {
-          const body = await readJsonBody<{
-            sessionId?: unknown;
-            model?: unknown;
-            reasoningEffort?: unknown;
-            agent?: unknown;
-            trustMode?: unknown;
-            autoCompact?: unknown;
-            autoCompactByModel?: unknown;
-          }>(req);
+          const body = await readJsonBody<Record<string, unknown>>(req);
           const sid = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
           if (!sid || sid.length > 160) {
             sendJson(res, 400, { error: "Valid sessionId is required" });
             return;
           }
+          const invalid = validateSessionPrefsPatch(body);
+          if (invalid) {
+            sendJson(res, 400, { error: invalid });
+            return;
+          }
           const effectiveStateDir = cfg.stateDir || path.join(cfg.rootDir, "state");
           const prefsPath = path.join(effectiveStateDir, "session-prefs.json");
-          const store = readJsonSafe<{
-            sessions?: Record<
-              string,
-              {
-                sessionId: string;
-                model?: { providerID: string; modelID: string } | null;
-                reasoningEffort?: string;
-                agent?: string;
-                trustMode?: TrustModeValue;
-                autoCompact?: { enabled: boolean; thresholdPct: number };
-                autoCompactByModel?: Record<string, { enabled: boolean; thresholdPct: number }>;
-                updatedAt: number;
-              }
-            >;
-          }>(prefsPath, { sessions: {} });
+          const store = readJsonSafe<{ sessions?: Record<string, unknown> }>(prefsPath, {
+            sessions: {},
+          });
           const map =
             store.sessions && typeof store.sessions === "object" ? { ...store.sessions } : {};
-          const prev = map[sid] || { sessionId: sid, updatedAt: 0 };
-          const next = { ...prev, sessionId: sid, updatedAt: Date.now() };
-
-          if (
-            body.model &&
-            typeof body.model === "object" &&
-            typeof (body.model as { providerID?: unknown }).providerID === "string" &&
-            typeof (body.model as { modelID?: unknown }).modelID === "string"
-          ) {
-            const m = body.model as { providerID: string; modelID: string };
-            if (m.providerID.trim() && m.modelID.trim()) {
-              next.model = { providerID: m.providerID.trim(), modelID: m.modelID.trim() };
-            }
-          }
-          if (typeof body.reasoningEffort === "string" && body.reasoningEffort.trim()) {
-            next.reasoningEffort = body.reasoningEffort.trim().slice(0, 40);
-          }
-          if (typeof body.agent === "string" && body.agent.trim()) {
-            next.agent = body.agent.trim().slice(0, 60);
-          }
-          {
-            const tm = normalizeTrustMode(body.trustMode);
-            if (tm) next.trustMode = tm;
-          }
-          if (body.autoCompact && typeof body.autoCompact === "object") {
-            const ac = body.autoCompact as { enabled?: unknown; thresholdPct?: unknown };
-            if (typeof ac.enabled === "boolean" && typeof ac.thresholdPct === "number") {
-              next.autoCompact = {
-                enabled: ac.enabled,
-                thresholdPct: Math.min(90, Math.max(5, Math.round(ac.thresholdPct))),
-              };
-            }
-          }
-          if (body.autoCompactByModel && typeof body.autoCompactByModel === "object") {
-            const merged: Record<string, { enabled: boolean; thresholdPct: number }> = {
-              ...(prev.autoCompactByModel || {}),
-            };
-            for (const [rawKey, rawVal] of Object.entries(
-              body.autoCompactByModel as Record<string, unknown>
-            )) {
-              const key = rawKey.trim().slice(0, 180);
-              if (!key || !key.includes("/") || !rawVal || typeof rawVal !== "object") continue;
-              const ac = rawVal as { enabled?: unknown; thresholdPct?: unknown };
-              if (typeof ac.enabled === "boolean" && typeof ac.thresholdPct === "number") {
-                merged[key] = {
-                  enabled: ac.enabled,
-                  thresholdPct: Math.min(90, Math.max(5, Math.round(ac.thresholdPct))),
-                };
-              }
-            }
-            const boundedKeys = Object.keys(merged).slice(-64);
-            const bounded: Record<string, { enabled: boolean; thresholdPct: number }> = {};
-            for (const k of boundedKeys) bounded[k] = merged[k];
-            next.autoCompactByModel = bounded;
-          }
-
+          const next = mergeSessionPrefs(map[sid], body);
           map[sid] = next;
           // Bound store to the 300 most recently updated sessions
           const keys = Object.keys(map);
           if (keys.length > 300) {
             keys
-              .sort((a, b) => (map[b]?.updatedAt || 0) - (map[a]?.updatedAt || 0))
+              .sort(
+                (a, b) =>
+                  ((map[b] as { updatedAt?: number })?.updatedAt || 0) -
+                  ((map[a] as { updatedAt?: number })?.updatedAt || 0)
+              )
               .slice(300)
               .forEach((k) => {
                 delete map[k];
@@ -1637,28 +1614,45 @@ export function createTailscaleBindWatcher(
   };
 }
 
-function ensureGoPoolPluginRegistered(cfg: StudioConfig): void {
+/**
+ * Keeps `plugins/opencode-go-pool.js` registered in OpenCode's config ONLY when
+ * the Go key pool is actually enabled with >= 1 key. Leaving a local plugin
+ * registered on clean installs forces OpenCode to run `bun install` for
+ * `@opencode-ai/plugin` on the first `/provider` call (40-90s stall on clean PCs).
+ */
+export function syncGoPoolPluginRegistration(
+  cfg: Pick<StudioConfig, "rootDir" | "opencodeConfigPath">,
+  active: boolean
+): boolean {
   try {
     const loaded = readJsonStrict<Record<string, unknown>>(cfg.opencodeConfigPath);
-    if (!loaded.ok) return;
+    if (!loaded.ok) return false;
     const config = loaded.data;
-    const plugin = Array.isArray(config.plugin) ? [...config.plugin] : [];
-    const pluginUrl = pathToFileURL(
-      path.join(cfg.rootDir, "plugins", "opencode-go-pool.js")
-    ).href;
-    if (
-      plugin.some(
-        (entry) => typeof entry === "string" && entry.includes("opencode-go-pool")
-      )
-    ) {
-      return;
-    }
-    plugin.push(pluginUrl);
-    config.plugin = plugin;
+    const current = Array.isArray(config.plugin)
+      ? config.plugin.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    const pluginPath = path.join(cfg.rootDir, "plugins", "opencode-go-pool.js");
+    const pluginUrl = pathToFileURL(pluginPath).href;
+
+    const withoutGoPool = current.filter((entry) => !entry.includes("opencode-go-pool"));
+    const next =
+      active && fs.existsSync(pluginPath) ? [...withoutGoPool, pluginUrl] : withoutGoPool;
+
+    const unchanged =
+      next.length === current.length && next.every((entry, idx) => entry === current[idx]);
+    if (unchanged) return false;
+
+    config.plugin = next;
     writeJsonAtomic(cfg.opencodeConfigPath, config);
-    console.log(`[OpenCode-Studio] Registered go-pool plugin: ${pluginUrl}`);
+    if (active) {
+      console.log(`[Studio] Registered go-pool plugin: ${pluginUrl}`);
+    } else {
+      console.log("[Studio] Removed inactive go-pool plugin from OpenCode config");
+    }
+    return true;
   } catch {
     // non-fatal: the pool falls back to the direct provider until the config is writable
+    return false;
   }
 }
 
@@ -1694,9 +1688,10 @@ async function main(): Promise<void> {
 
   // Sync local LM Studio / Bridge AI models into config before engine boot
   await syncLocalProvidersIntoConfig(cfg, { force: true }).catch(() => {});
-  ensureGoPoolPluginRegistered(cfg);
   configureGoPool(cfg.stateDir);
   ensureGoPoolSeeded();
+  const initialPool = getGoPoolStatus();
+  syncGoPoolPluginRegistration(cfg, initialPool.enabled && initialPool.keys.length > 0);
   await engine.start();
 
   const logLine = createEngineEventLogger(cfg);

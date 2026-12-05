@@ -99,9 +99,11 @@ export const SubagentsPanel: React.FC<SubagentsPanelProps> = ({
 
   const modelGroups = useMemo(() => {
     const recommended: Array<{ value: string; label: string }> = [
-      { value: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash 1017 (OpenCode Go · 50x Cache · Discount)" },
-      { value: "opencode-go/mimo-v2.6-pro", label: "MiMo-V2.6-Pro (OpenCode Go · ~3x lighter quota · Coder)" },
-      { value: "opencode-go/deepseek-v4-pro", label: "DeepSeek V4 Pro (OpenCode Go · 30x Cache · Architect)" },
+      { value: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash 1017 (OpenCode Go · 50x Cache · Default Coder)" },
+      { value: "opencode-go/deepseek-v4-pro", label: "DeepSeek V4 Pro (OpenCode Go · 30x Cache · Senior Coder / Architect)" },
+      { value: "opencode-go/claude-haiku-5-5", label: "Claude Haiku 5.5 (OpenCode Go · Fast Coder Alt)" },
+      { value: "opencode-go/gpt-6-luna", label: "GPT-6 Luna (OpenCode Go · Fast Coder Alt)" },
+      { value: "opencode-go/mimo-v2.6-pro", label: "MiMo-V2.6-Pro (OpenCode Go · Legacy)" },
       { value: "opencode-go/qwen4-max", label: "Qwen 4 Max (OpenCode Go · priciest Go quota)" },
       { value: "opencode-go/glm-5.3", label: "GLM-5.3 (OpenCode Go · Independent Review)" },
       { value: "opencode-go/glm-5.3-flash", label: "GLM-5.3 Flash (OpenCode Go · Fast Research)" },
@@ -326,11 +328,24 @@ export const SubagentsPanel: React.FC<SubagentsPanelProps> = ({
                       <span className="font-mono text-[10px] text-slate-500">
                         max {role.steps} steps
                       </span>
+                      {role.id === "senior-coder" && (
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/12 border border-cyan-400/25 text-[10px] font-medium text-cyan-300">
+                          Escalation · max 1
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-400">{role.tagline}</div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
+                    {typeof role.variant === "string" && role.variant.trim() !== "" && (
+                      <span
+                        title={`Model variant: ${role.variant}`}
+                        className="px-1.5 py-0.5 rounded-md border border-violet-400/30 bg-violet-500/12 text-[10px] font-semibold text-violet-200"
+                      >
+                        {role.variant}
+                      </span>
+                    )}
                     {quota && (
                       <span
                         className={`hidden md:inline-block px-1.5 py-0.5 rounded-md border text-[10px] font-medium ${quota.pillClass}`}

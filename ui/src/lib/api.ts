@@ -2,11 +2,17 @@ import {
   buildSessionCreatePermissions,
   getAgentPromptToolsOverride,
 } from "./agentModeRules";
+import { buildPerChatToolsOverride } from "./chatToolsFilter";
+import {
+  ToolsResetCoordinator,
+  type ToolsResetTransport,
+} from "./chatToolsReset";
 import {
   AutoReviewLogEntry,
   AutoReviewRejectMode,
   AutoReviewVerdict,
   BackgroundTaskSummary,
+  ChatToolsPreset,
   FileTreeNode,
   GitDiffSummary,
   GoPoolResponse,
@@ -41,6 +47,7 @@ import {
   StudioHealth,
   TelemetrySnapshot,
   TerminalSessionInfo,
+  ToolsCatalog,
   TrustMode,
   VerifyGateReport,
   VoiceStatus,
@@ -189,6 +196,9 @@ export function getStudioApi(machine: MachineTarget = "local") {
   const base = `${apiPrefix(machine)}/studio`;
   return {
     getHealth: () => reqJson<StudioHealth>(`${base}/health`, { timeoutMs: 8_000 }),
+    /** MCP servers + tool groups used to build per-chat tool filters. */
+    getToolsCatalog: (directory?: string) =>
+      reqJson<ToolsCatalog>(`${base}/tools-catalog${dirQuery(directory)}`, { timeoutMs: 8_000 }),
     getPeerStatus: () => reqJson<PeerStatus>("/api/studio/peer/status", { timeoutMs: 8_000 }),
     restartEngine: () =>
       reqJson<{ ok: boolean }>(`${base}/engine/restart`, { method: "POST", timeoutMs: 45_000 }),
@@ -308,11 +318,19 @@ export function getStudioApi(machine: MachineTarget = "local") {
       trustMode?: TrustMode;
       autoCompact?: { enabled: boolean; thresholdPct: number };
       autoCompactByModel?: Record<string, { enabled: boolean; thresholdPct: number }>;
+      toolsPreset?: ChatToolsPreset;
+      disabledTools?: string[];
+      /** Internal sticky marker; set once a `tools:false` map has ever been applied. */
+      toolsFilterApplied?: boolean;
     }) =>
       reqJson<{ ok: boolean; prefs: SessionPrefs }>(`${base}/session-prefs`, {
         method: "PUT",
         body: JSON.stringify(payload),
         timeoutMs: 6_000,
+      }),
+    getToolsResetSafety: (directory: string) =>
+      reqJson<{ safe: boolean }>(`${base}/tools-reset-safety${dirQuery(directory)}`, {
+        timeoutMs: 8_000,
       }),
     listSkills: () => reqJson<{ dir: string; count: number; skills: SkillEntry[] }>(`${base}/skills`),
     getFilesTree: (directory: string, depth = 3) =>
@@ -591,6 +609,9 @@ export function getStudioApi(machine: MachineTarget = "local") {
 
 export function getOcApi(machine: MachineTarget = "local") {
   const base = `${apiPrefix(machine)}/oc`;
+  // Per-factory cache keyed by machine+directory+session. A page reload (new module /
+  // new factory) starts empty and therefore re-reads the persisted marker.
+  const toolsReset = new ToolsResetCoordinator();
   return {
     listSessions: (directory: string) =>
       reqJson<OcSession[]>(`${base}/session${dirQuery(directory)}`),
@@ -670,7 +691,7 @@ export function getOcApi(machine: MachineTarget = "local") {
       reqJson<OcTodoItem[]>(
         `${base}/session/${encodeURIComponent(sessionId)}/todo${dirQuery(directory)}`
       ).catch(() => [] as OcTodoItem[]),
-    sendPromptAsync: (
+    sendPromptAsync: async (
       directory: string,
       sessionId: string,
       payload: {
@@ -678,6 +699,12 @@ export function getOcApi(machine: MachineTarget = "local") {
         agent?: string;
         variant?: string;
         tools?: Record<string, boolean>;
+        /** Per-chat tool filter; resolved into `tools` and never sent raw. */
+        chatTools?: {
+          preset: ChatToolsPreset;
+          disabledTools?: string[];
+          catalog?: ToolsCatalog;
+        };
         parts: Array<
           | {
               type: "text";
@@ -690,18 +717,78 @@ export function getOcApi(machine: MachineTarget = "local") {
         >;
       }
     ) => {
+      // `chatTools` is UI-only: resolve it here and strip it from the HTTP body.
+      const { chatTools, tools: rawTools, ...rest } = payload;
       const enforcedTools = getAgentPromptToolsOverride(payload.agent);
-      const mergedTools =
-        enforcedTools || payload.tools
-          ? { ...(payload.tools || {}), ...(enforcedTools || {}) }
+      const isOrchestrator =
+        String(payload.agent ?? "").trim().toLowerCase() === "orchestrator";
+
+      let mergedTools: Record<string, boolean> | undefined;
+      // FINAL guard: never send a per-message tools map on orchestrator turns —
+      // OpenCode leaks `tools:false` into child subagents. Even a caller-supplied
+      // false map is dropped.
+      if (!isOrchestrator) {
+        const built = chatTools
+          ? buildPerChatToolsOverride({
+              agent: payload.agent,
+              preset: chatTools.preset,
+              disabledTools: chatTools.disabledTools,
+              catalog: chatTools.catalog,
+            })
           : undefined;
+        const combined: Record<string, boolean> = {
+          ...(rawTools || {}),
+          ...(built?.tools || {}),
+          ...(enforcedTools || {}),
+        };
+        mergedTools = Object.keys(combined).length > 0 ? combined : undefined;
+      }
+
+      // Transport cleanup for OpenCode 1.19.6 sticky `tools:false` denies. The marker
+      // is persisted BEFORE any false map; unrestricted sends on an ever-filtered
+      // session then replace the whole permission map with a true-only baseline.
+      const studio = getStudioApi(machine);
+      const transport: ToolsResetTransport = {
+        loadAppliedMarker: async () => {
+          const res = await studio.getSessionPrefs(sessionId);
+          return res?.prefs?.toolsFilterApplied === true;
+        },
+        saveAppliedMarker: async () => {
+          const res = await studio.saveSessionPrefs({
+            sessionId,
+            toolsFilterApplied: true,
+          });
+          if (res && res.ok === false) {
+            throw new Error("session-prefs rejected the sticky tools marker");
+          }
+          if (res?.prefs && res.prefs.toolsFilterApplied !== true) {
+            throw new Error("session-prefs did not persist the sticky tools marker");
+          }
+        },
+        checkResetSafe: async (dir: string) => {
+          const res = await studio.getToolsResetSafety(dir);
+          return res?.safe === true;
+        },
+      };
+
+      const outcome = await toolsReset.resolve(
+        {
+          machine,
+          directory,
+          sessionId,
+          isOrchestrator,
+          tools: mergedTools,
+        },
+        transport
+      );
+
       return reqJson<void>(
         `${base}/session/${encodeURIComponent(sessionId)}/prompt_async${dirQuery(directory)}`,
         {
           method: "POST",
           body: JSON.stringify({
-            ...payload,
-            ...(mergedTools ? { tools: mergedTools } : {}),
+            ...rest,
+            ...(outcome.tools ? { tools: outcome.tools } : {}),
           }),
         }
       );

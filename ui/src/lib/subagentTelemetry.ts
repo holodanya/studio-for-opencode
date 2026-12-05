@@ -153,6 +153,16 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       accentBorderClass: "border-emerald-500/25",
     };
   }
+  if (t === "senior-coder") {
+    return {
+      id: "senior-coder",
+      label: "Senior Coder",
+      icon: "code",
+      badgeClass: "bg-cyan-500/12 text-cyan-300 border-cyan-400/25",
+      dotClass: "bg-cyan-400",
+      accentBorderClass: "border-cyan-500/25",
+    };
+  }
   if (t === "nano-coder") {
     return {
       id: "nano-coder",

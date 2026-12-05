@@ -229,7 +229,12 @@ async function ensureLocalBackendRunning(hostUrl: string): Promise<void> {
   } else {
     const configFile =
       process.platform === "win32" ? "opencode.studio.json" : "opencode.studio.mac.json";
-    childEnv.OPENCODE_CONFIG = path.join(studioRoot, "config", configFile);
+    const candidateConfig = path.join(studioRoot, "config", configFile);
+    if (fs.existsSync(candidateConfig)) {
+      childEnv.OPENCODE_CONFIG = candidateConfig;
+    } else {
+      delete childEnv.OPENCODE_CONFIG;
+    }
   }
 
   gatewayProc = spawn(bin, [serverEntry], {

@@ -54,6 +54,16 @@ test("evaluateSubagentHealth detects coder read-loop warn & critical without fla
   assert.equal(crit.severity, "critical");
   assert.equal(crit.autoAbort, true);
 
+  // Senior coder is also subject to read-loop detection
+  const seniorWarn = evaluateSubagentHealth({
+    subagentType: "senior-coder",
+    startedAtMs: now - 80_000,
+    live: { ...baseLive, readToolCount: 25, toolCount: 25 },
+    nowMs: now,
+  });
+  assert.ok(seniorWarn);
+  assert.equal(seniorWarn.kind, "coder-read-loop");
+
   // Explorer is allowed to do 50 reads without any alert
   const exploreOk = evaluateSubagentHealth({
     subagentType: "explore",

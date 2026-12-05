@@ -219,7 +219,7 @@ export class EngineActivityTracker {
       if (this.stopped) return;
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 2500);
+        const timer = setTimeout(() => controller.abort(), 8000);
         const res = await this.fetchImpl(
           `${this.engineUrl}/session/status?directory=${encodeURIComponent(dir)}`,
           { signal: controller.signal }

@@ -1,6 +1,30 @@
 import http from "node:http";
 import { IncomingMessage, ServerResponse } from "node:http";
 
+const COLD_INIT_READONLY_PATHS = new Set([
+  "/provider",
+  "/provider/auth",
+  "/mcp",
+  "/config",
+  "/agent",
+]);
+
+/**
+ * In OpenCode 1.19.6, aborting an in-flight cold `Instance.state()` bootstrap
+ * request can poison that directory's cached instance state with HTTP 499.
+ * For idempotent read-only catalog/metadata probes, let the upstream finish
+ * initializing cleanly even if the browser/UI timed out or navigated away.
+ */
+export function shouldPreserveUpstreamOnClientClose(
+  method: string | undefined,
+  targetPathAndQuery: string
+): boolean {
+  if ((method || "GET").toUpperCase() !== "GET") return false;
+  const q = targetPathAndQuery.indexOf("?");
+  const pathname = q >= 0 ? targetPathAndQuery.slice(0, q) : targetPathAndQuery;
+  return COLD_INIT_READONLY_PATHS.has(pathname);
+}
+
 /**
  * Proxies HTTP and Server-Sent Events (/event, /global/event) transparently
  * to the local OpenCode engine without buffering SSE chunks.
@@ -13,6 +37,7 @@ export function proxyToOpenCode(
   targetPathAndQuery: string,
   extraHeaders?: http.OutgoingHttpHeaders
 ): void {
+  const preserveUpstream = shouldPreserveUpstreamOnClientClose(req.method, targetPathAndQuery);
   const isSse =
     targetPathAndQuery.startsWith("/event") ||
     targetPathAndQuery.startsWith("/global/event") ||
@@ -71,13 +96,18 @@ export function proxyToOpenCode(
         return;
       }
 
+      if (res.writableEnded || res.destroyed) {
+        upRes.resume();
+        return;
+      }
+
       res.writeHead(upRes.statusCode || 502, respHeaders);
       upRes.pipe(res);
     }
   );
 
   upstream.on("error", (err) => {
-    if (!res.headersSent) {
+    if (!res.headersSent && !res.destroyed && !res.writableEnded) {
       res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
       res.end(
         JSON.stringify({
@@ -91,7 +121,7 @@ export function proxyToOpenCode(
   });
 
   res.on("close", () => {
-    if (!res.writableEnded) {
+    if (!res.writableEnded && !preserveUpstream) {
       upstream.destroy();
     }
   });

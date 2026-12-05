@@ -23,16 +23,20 @@ import {
 } from "lucide-react";
 import {
   AutoCompactSettings,
+  ChatToolsPreferences,
+  ChatToolsPreset,
   InspectorTab,
   MachineTarget,
   OcAgent,
   OcProviderCatalog,
   SelectedModel,
+  ToolsCatalog,
   TrustMode,
 } from "../lib/types";
 import { ContextTokenBreakdown } from "../lib/contextMetrics";
 import { formatShortcut } from "../lib/shortcuts";
 import { ModelPicker } from "./ModelPicker";
+import { ChatToolsPicker } from "./ChatToolsPicker";
 import { ContextReasoningPill } from "./ContextReasoningPill";
 import { TargetPicker, TargetPickerProps } from "./TargetPicker";
 
@@ -50,11 +54,18 @@ interface TopBarProps {
   selectedModel: SelectedModel | null;
   onSelectModel: (m: SelectedModel) => void;
   onSyncLocal: () => Promise<void>;
+  onRefreshModels?: () => Promise<void> | void;
   agents: OcAgent[];
   selectedAgent: string;
   onSelectAgent: (name: string) => void;
   trustMode: TrustMode;
   onChangeTrustMode: (mode: TrustMode) => void;
+  toolsPreferences?: ChatToolsPreferences;
+  toolsCatalog?: ToolsCatalog;
+  onToolsChange?: (value: {
+    toolsPreset: ChatToolsPreset;
+    disabledTools: string[];
+  }) => void;
   reasoningEffort: string;
   onSelectEffort: (effort: string) => void;
   contextUsed: number;
@@ -120,11 +131,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   selectedModel,
   onSelectModel,
   onSyncLocal,
+  onRefreshModels,
   agents,
   selectedAgent,
   onSelectAgent,
   trustMode,
   onChangeTrustMode,
+  toolsPreferences,
+  toolsCatalog,
+  onToolsChange,
   reasoningEffort,
   onSelectEffort,
   contextUsed,
@@ -211,6 +226,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onSelect={onSelectModel}
             onOpenProviders={() => onToggleInspector("providers")}
             onSyncLocal={onSyncLocal}
+            onRefreshModels={onRefreshModels}
           />
         )}
 
@@ -407,6 +423,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             </>
           )}
         </div>
+
+        {!splitOpen && onToolsChange && (
+          <div className="shrink-0">
+            <ChatToolsPicker
+              agent={selectedAgent}
+              preset={toolsPreferences?.toolsPreset ?? "all"}
+              disabledTools={toolsPreferences?.disabledTools ?? []}
+              catalog={toolsCatalog}
+              onChange={onToolsChange}
+            />
+          </div>
+        )}
 
         {splitOpen && (
           <span className="hidden @[480px]:inline-flex items-center gap-1 ml-0.5 px-2 py-0.5 rounded-lg bg-violet-500/10 border border-violet-400/25 text-[11px] font-mono text-violet-200/90 shrink-0 whitespace-nowrap">

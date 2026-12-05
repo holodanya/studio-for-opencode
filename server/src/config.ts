@@ -111,7 +111,48 @@ export function detectTailscaleIpv4(): string | null {
   return null;
 }
 
-function preparePortableOpencodeConfig(rootDir: string, stateDir: string): string {
+export function isGoPoolActiveInStateDir(stateDir: string): boolean {
+  const poolPath = path.join(stateDir, "opencode-go-pool.json");
+  const parsed = readJsonSafe<{ enabled?: unknown; keys?: unknown }>(poolPath, {});
+  return parsed.enabled === true && Array.isArray(parsed.keys) && parsed.keys.length > 0;
+}
+
+/**
+ * Sanitizes OpenCode's `plugin` array so clean installs and upgraded/moved
+ * portable folders never carry dead `file://` plugin URLs or an unused
+ * `opencode-go-pool` plugin (which forces OpenCode to run a 30-90s `bun install`
+ * on first boot before `/provider` can respond).
+ */
+export function sanitizePluginList(
+  plugins: unknown,
+  opts: { goPoolActive: boolean }
+): string[] {
+  if (!Array.isArray(plugins)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of plugins) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    if (!opts.goPoolActive && trimmed.includes("opencode-go-pool")) {
+      continue;
+    }
+    if (trimmed.startsWith("file://")) {
+      try {
+        const localPath = fileURLToPath(trimmed);
+        if (!fs.existsSync(localPath)) continue;
+      } catch {
+        continue;
+      }
+    }
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+export function preparePortableOpencodeConfig(rootDir: string, stateDir: string): string {
   const templatePath = path.join(rootDir, "config", "opencode.portable.json");
   const runtimePath = path.join(stateDir, "opencode.runtime.json");
   const base = readJsonSafe<Record<string, unknown>>(templatePath, {
@@ -124,13 +165,14 @@ function preparePortableOpencodeConfig(rootDir: string, stateDir: string): strin
   const merged: Record<string, unknown> = { ...base, ...existing };
 
   // Always re-resolve portable instruction path relative to current unzipped location.
-  // Keep plugin list empty in portable mode so first-run OpenCode never stalls 10-30s
-  // downloading npm/bun plugin dependencies on a clean Windows PC.
+  // Keep plugin list empty unless a valid active plugin is actually configured so
+  // first-run OpenCode never stalls 30-90s downloading npm/bun plugin dependencies
+  // before `/provider` can respond.
   const instructionsFile = path.join(rootDir, "config", "STUDIO_INSTRUCTIONS.portable.md");
   merged.instructions = fs.existsSync(instructionsFile) ? [instructionsFile] : [];
-  if (!Array.isArray(existing.plugin)) {
-    merged.plugin = [];
-  }
+  merged.plugin = sanitizePluginList(existing.plugin, {
+    goPoolActive: isGoPoolActiveInStateDir(stateDir),
+  });
 
   try {
     writeJsonAtomic(runtimePath, merged);
@@ -207,11 +249,16 @@ export function loadStudioConfig(): StudioConfig {
     process.env.OPENCODE_BIN ||
     path.join(rootDir, "engine", isWin ? "opencode.exe" : "opencode");
 
+  const defaultStudioConfigPath = path.join(
+    rootDir,
+    "config",
+    isWin ? "opencode.studio.json" : "opencode.studio.mac.json"
+  );
   const opencodeConfigPath =
     process.env.OPENCODE_CONFIG ||
-    (portable
+    (portable || !fs.existsSync(defaultStudioConfigPath)
       ? preparePortableOpencodeConfig(rootDir, stateDir)
-      : path.join(rootDir, "config", isWin ? "opencode.studio.json" : "opencode.studio.mac.json"));
+      : defaultStudioConfigPath);
 
   const customProvidersPath = portable
     ? path.join(stateDir, "custom-providers.json")

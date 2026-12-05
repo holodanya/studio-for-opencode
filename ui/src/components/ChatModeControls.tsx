@@ -1,7 +1,14 @@
 import React, { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bot, Check, ChevronDown, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
-import type { OcAgent, TrustMode } from "../lib/types";
+import type {
+  ChatToolsPreferences,
+  ChatToolsPreset,
+  OcAgent,
+  ToolsCatalog,
+  TrustMode,
+} from "../lib/types";
+import { ChatToolsPicker } from "./ChatToolsPicker";
 
 /**
  * Compact per-chat Agent (Orchestrator/Build/Plan) + Trust (Ask/Auto/Full) selectors.
@@ -67,6 +74,12 @@ export interface ChatModeControlsProps {
   onSelectAgent: (name: string) => void;
   trustMode: TrustMode;
   onChangeTrustMode: (mode: TrustMode) => void;
+  toolsPreferences?: ChatToolsPreferences;
+  toolsCatalog?: ToolsCatalog;
+  onToolsChange?: (value: {
+    toolsPreset: ChatToolsPreset;
+    disabledTools: string[];
+  }) => void;
 }
 
 export const ChatModeControls: React.FC<ChatModeControlsProps> = ({
@@ -75,6 +88,9 @@ export const ChatModeControls: React.FC<ChatModeControlsProps> = ({
   onSelectAgent,
   trustMode,
   onChangeTrustMode,
+  toolsPreferences,
+  toolsCatalog,
+  onToolsChange,
 }) => {
   const [open, setOpen] = useState<null | "agent" | "trust">(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -191,6 +207,16 @@ export const ChatModeControls: React.FC<ChatModeControlsProps> = ({
           </PortalMenu>
         )}
       </div>
+
+      {onToolsChange && (
+        <ChatToolsPicker
+          agent={agent}
+          preset={toolsPreferences?.toolsPreset ?? "all"}
+          disabledTools={toolsPreferences?.disabledTools ?? []}
+          catalog={toolsCatalog}
+          onChange={onToolsChange}
+        />
+      )}
     </div>
   );
 };

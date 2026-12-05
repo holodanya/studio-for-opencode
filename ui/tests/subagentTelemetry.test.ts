@@ -89,6 +89,7 @@ Maximum steps for this agent have been reached.
 test("role visuals, quota tier badges, short model names, and metadata fallback work cleanly", () => {
   assert.equal(getSubagentRoleVisual("explore").label, "Explore");
   assert.equal(getSubagentRoleVisual("coder").label, "Coder");
+  assert.equal(getSubagentRoleVisual("senior-coder").label, "Senior Coder");
   assert.equal(getSubagentRoleVisual("architect").label, "Architect");
   assert.equal(getSubagentRoleVisual("reviewer").label, "Reviewer");
   assert.equal(getSubagentRoleVisual("researcher").label, "Research");

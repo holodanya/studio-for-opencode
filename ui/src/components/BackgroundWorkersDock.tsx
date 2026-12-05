@@ -35,6 +35,7 @@ function activityOf(live?: SubagentLiveStats): string {
 
 const AGENT_TONE: Record<string, string> = {
   coder: "text-emerald-300",
+  "senior-coder": "text-cyan-300",
   "nano-coder": "text-emerald-300",
   tester: "text-amber-300",
   reviewer: "text-fuchsia-300",

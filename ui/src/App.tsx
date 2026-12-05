@@ -68,6 +68,7 @@ import {
   AutoReviewLogEntry,
   AutoReviewRejectMode,
   AutoReviewUiState,
+  ChatToolsPreset,
   CreateProjectPayload,
   FileTreeNode,
   GitDiffSummary,
@@ -156,6 +157,12 @@ import {
   evaluateClientProjectPermission,
   extractLatestPlanText,
 } from "./lib/harnessHelpers";
+import {
+  ChatToolsSessionController,
+  normalizeChatToolsPreferences,
+  toChatToolsPayload,
+  type ChatToolsIdentity,
+} from "./lib/chatToolsSession";
 
 const STORAGE_TARGET = "ocs.activeTarget";
 const STORAGE_MODEL = "ocs.selectedModel";
@@ -472,6 +479,36 @@ export default function App() {
   messagesRef.current = messages;
   const selectedModelRef = useRef<SelectedModel | null>(selectedModel);
   selectedModelRef.current = selectedModel;
+  // Per-chat Tools (MCP/group) filters. Bound to machine+directory+session during
+  // render so switching chats resolves to `all` before any send can run.
+  const toolsControllerRef = useRef(new ChatToolsSessionController());
+  const [, setToolsRevision] = useState(0);
+  const bumpTools = useCallback(() => setToolsRevision((v) => v + 1), []);
+  // Tools identity uses the same directory resolution as sends (an empty active dir falls
+  // back to the machine's projects root). Kept tools-only so unrelated features never
+  // inherit this fallback via the global activeDirRef.
+  const activeToolsDirectory =
+    activeDirectory || (activeMachine === "peer" ? peerProjectsRoot : localProjectsRoot);
+  const activeToolsDirRef = useRef(activeToolsDirectory);
+  activeToolsDirRef.current = activeToolsDirectory;
+  // Stable id of the MAIN pane's active tab. The controller only consults this for
+  // null-session drafts, so two "New chat" tabs in one directory keep separate filters.
+  const activeToolsDraftKey = primaryTabs.activeTabId ?? undefined;
+  const activeToolsDraftKeyRef = useRef(activeToolsDraftKey);
+  activeToolsDraftKeyRef.current = activeToolsDraftKey;
+  const activeToolsIdentity: ChatToolsIdentity = {
+    machine: activeMachine,
+    directory: activeToolsDirectory,
+    sessionId: activeSessionId,
+    ...(activeSessionId === null && activeToolsDraftKey
+      ? { draftKey: activeToolsDraftKey }
+      : {}),
+  };
+  const activeToolsPreferences = toolsControllerRef.current.bind(activeToolsIdentity);
+  const activeToolsCatalog = toolsControllerRef.current.catalogFor({
+    machine: activeMachine,
+    directory: activeToolsDirectory,
+  });
 
   const localMachineName =
     localHealth?.machineName || (localHealth?.platform === "darwin" ? "Mac" : "This PC");
@@ -626,10 +663,17 @@ export default function App() {
     const dir = activeDirectory || activeProjectsRoot || undefined;
     const oc = getOcApi(activeMachine);
     try {
-      const [prov, methods] = await Promise.all([
-        oc.listProviders(dir),
-        oc.listProviderAuthMethods(dir).catch(() => ({})),
-      ]);
+      let prov = await oc.listProviders(dir).catch(() => null);
+      // If a directory-scoped lookup failed or returned empty (e.g. brand-new install
+      // or stale project path), fall back once to the global unscoped /provider endpoint.
+      if ((!prov || !Array.isArray(prov.all) || prov.all.length === 0) && dir) {
+        prov = await oc.listProviders(undefined).catch(() => null);
+      }
+      if (!prov || !Array.isArray(prov.all)) return;
+
+      const methods = await oc
+        .listProviderAuthMethods(dir)
+        .catch(() => (dir ? oc.listProviderAuthMethods(undefined).catch(() => ({})) : {}));
       setCatalog(prov);
       setAuthMethods(methods);
 
@@ -754,14 +798,14 @@ export default function App() {
 
   // Auto-retry loading provider catalog on cold startup until providers appear
   // (e.g. first launch on a clean Windows PC while OpenCode warms up models.dev).
+  // Runs even before any project directory exists so a brand-new install always populates models.
   useEffect(() => {
     if (catalog && catalog.all.length > 0) return;
-    if (!activeDirectory) return;
     const id = setInterval(() => {
       void refreshProviders();
     }, 3_000);
     return () => clearInterval(id);
-  }, [catalog, activeDirectory, refreshProviders]);
+  }, [catalog, refreshProviders]);
 
   // Keep local LM Studio context window & loaded models fresh automatically when using lmstudio
   useEffect(() => {
@@ -1700,6 +1744,24 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [createSessionInDir, localProjectsRoot, toggleSplitView, splitOpen, focusedPane, messages.length]);
 
+  // Tools catalog is read lazily per machine+directory only (never per session).
+  // The controller caches/dedupes and never applies a stale directory response.
+  useEffect(() => {
+    if (!activeToolsDirectory) return;
+    const machine = activeMachine;
+    const directory = activeToolsDirectory;
+    if (toolsControllerRef.current.catalogFor({ machine, directory })) return;
+    let cancelled = false;
+    void toolsControllerRef.current
+      .ensureCatalog({ machine, directory }, (dir) => getStudioApi(machine).getToolsCatalog(dir))
+      .then(() => {
+        if (!cancelled) bumpTools();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMachine, activeToolsDirectory, activeToolsCatalog, bumpTools]);
+
   const persistSessionPrefs = useCallback(
     (
       sid: string | null,
@@ -1710,17 +1772,51 @@ export default function App() {
         trustMode?: TrustMode;
         autoCompact?: AutoCompactSettings;
         autoCompactByModel?: AutoCompactByModelMap;
+        toolsPreset?: ChatToolsPreset;
+        disabledTools?: string[];
       },
       machineOverride?: MachineTarget
     ) => {
       if (!sid) return;
       const targetMachine = machineOverride || activeMachineRef.current;
+      // Snapshot the exact target this save belongs to. lastPrefsUpdatedAtRef is a single
+      // watermark for the *visible* chat, so a background save for another chat (A) must
+      // never bump it and suppress the current chat's (B) prefs poll.
+      const saveTarget = toolsControllerRef.current.beginSave({
+        machine: targetMachine,
+        directory: activeToolsDirRef.current,
+        sessionId: sid,
+      });
+      const isCurrentTarget = () => toolsControllerRef.current.isSaveCurrent(saveTarget);
+      const savesTools =
+        partial.toolsPreset !== undefined || partial.disabledTools !== undefined;
+      const savedTools = savesTools ? normalizeChatToolsPreferences(partial) : null;
       // Reserve timestamp slightly ahead so an in-flight GET poll cannot overwrite this local edit
-      lastPrefsUpdatedAtRef.current = Math.max(lastPrefsUpdatedAtRef.current, Date.now() + 500);
+      if (isCurrentTarget()) {
+        lastPrefsUpdatedAtRef.current = Math.max(lastPrefsUpdatedAtRef.current, Date.now() + 500);
+      }
       void getStudioApi(targetMachine)
         .saveSessionPrefs({ sessionId: sid, ...partial })
         .then((res) => {
-          if (res?.prefs?.updatedAt) {
+          // Release the controller's local-dirty guard only after a confirmed tools save,
+          // and only if the picker still holds exactly the values we persisted (a newer
+          // local edit must win over this older response).
+          if (savesTools && savedTools && isCurrentTarget()) {
+            const current = toolsControllerRef.current.snapshotFor({
+              machine: targetMachine,
+              directory: activeToolsDirRef.current,
+              sessionId: sid,
+            });
+            const unchanged =
+              current.toolsPreset === savedTools.toolsPreset &&
+              current.disabledTools.length === savedTools.disabledTools.length &&
+              current.disabledTools.every((t, i) => t === savedTools.disabledTools[i]);
+            if (unchanged) {
+              toolsControllerRef.current.acknowledgeSave(saveTarget, res?.prefs);
+            }
+          }
+          // Only the save whose identity is still active may advance the watermark.
+          if (isCurrentTarget() && res?.prefs?.updatedAt) {
             lastPrefsUpdatedAtRef.current = Math.max(
               lastPrefsUpdatedAtRef.current,
               res.prefs.updatedAt
@@ -1772,6 +1868,29 @@ export default function App() {
     [persistSessionPrefs]
   );
 
+  const handleToolsChange = useCallback(
+    (value: { toolsPreset: ChatToolsPreset; disabledTools: string[] }) => {
+      const sessionId = activeSessionIdRef.current;
+      const input: ChatToolsIdentity = {
+        machine: activeMachineRef.current,
+        directory: activeToolsDirRef.current,
+        sessionId,
+        ...(sessionId === null && activeToolsDraftKeyRef.current
+          ? { draftKey: activeToolsDraftKeyRef.current }
+          : {}),
+      };
+      const next = toolsControllerRef.current.applyPicker(input, value);
+      if (!next) return;
+      bumpTools();
+      // Persist to the chat the change was made in (never to a stale/other session).
+      persistSessionPrefs(input.sessionId, {
+        toolsPreset: next.toolsPreset,
+        disabledTools: next.disabledTools,
+      });
+    },
+    [bumpTools, persistSessionPrefs]
+  );
+
   const handleChangeAutoCompact = useCallback(
     (next: AutoCompactSettings) => {
       const normalized = normalizeAutoCompactSettings(next);
@@ -1805,13 +1924,39 @@ export default function App() {
       }
     ) => {
       const machine = activeMachine;
-      const dir = activeDirectory || activeProjectsRoot;
+      const dir = activeToolsDirectory;
       if (!dir) return;
       const oc = getOcApi(machine);
       const effectiveAgent = opts?.agentOverride || selectedAgent;
       let sid = opts?.forceNewSession ? null : activeSessionId;
+      // Capture the originating chat/draft identity BEFORE any await. The draft identity
+      // carries the stable MAIN-pane tab id so switching "New chat" tabs invalidates the
+      // token instead of letting a stale create rebind the newly visible draft.
+      const capturedToolsTabId = primaryTabs.activeTabId;
+      const originIdentity: ChatToolsIdentity = {
+        machine,
+        directory: dir,
+        sessionId: activeSessionId,
+        ...(activeSessionId === null && activeToolsDraftKey
+          ? { draftKey: activeToolsDraftKey }
+          : {}),
+      };
+      const originToken = toolsControllerRef.current.activeToken(originIdentity);
       setLastAbortedSessionId(null);
       try {
+        const prepared = await toolsControllerRef.current.prepareForSend(
+          originIdentity,
+          () =>
+            originIdentity.sessionId
+              ? getStudioApi(machine)
+                  .getSessionPrefs(originIdentity.sessionId)
+                  .then((r) => r.prefs)
+              : Promise.resolve(null),
+          () => getStudioApi(machine).getToolsCatalog(originIdentity.directory)
+        );
+        // Authoritative tools filter for this request (draft/origin selection).
+        let sendTools = normalizeChatToolsPreferences(prepared.preferences);
+        const sendToolsCatalog = prepared.catalog;
         if (!sid) {
           const created = await oc.createSession(dir, {
             title: opts?.sessionTitle,
@@ -1823,22 +1968,44 @@ export default function App() {
             ...prev,
             [key]: [created, ...(prev[key] || []).filter((s) => s.id !== created.id)],
           }));
-          setPrimaryTabs((prev) =>
-            opts?.forceNewSession
-              ? openSessionInTabs(prev, {
-                  machine,
-                  directory: dir,
-                  sessionId: created.id,
-                  title: created.title,
-                })
-              : bindSessionToActiveTab(prev, {
-                  machine,
-                  directory: dir,
-                  sessionId: created.id,
-                  title: created.title,
-                })
-          );
-          setActiveSessionId(created.id);
+          const createdIdentity: ChatToolsIdentity = {
+            machine,
+            directory: dir,
+            sessionId: created.id,
+          };
+          // Whether the MAIN pane still shows the draft that started this send. Checked
+          // BEFORE adopt() (which bumps the controller generation) so a user who switched
+          // tab while create was in flight is never rebound to the new session.
+          const originStillCurrent =
+            originToken !== null &&
+            toolsControllerRef.current.isCurrent(originToken) &&
+            primaryTabsRef.current.activeTabId === capturedToolsTabId &&
+            activeMachineRef.current === machine &&
+            activeToolsDirRef.current === originIdentity.directory;
+          if (originStillCurrent) {
+            // The user may have edited the picker while the session was being created:
+            // adopt the latest draft/origin selection, never an older snapshot.
+            const latestOriginTools = toolsControllerRef.current.snapshotFor(originIdentity);
+            toolsControllerRef.current.adopt(createdIdentity, latestOriginTools, originToken);
+            sendTools = latestOriginTools;
+            setPrimaryTabs((prev) =>
+              opts?.forceNewSession
+                ? openSessionInTabs(prev, {
+                    machine,
+                    directory: dir,
+                    sessionId: created.id,
+                    title: created.title,
+                  })
+                : bindSessionToActiveTab(prev, {
+                    machine,
+                    directory: dir,
+                    sessionId: created.id,
+                    title: created.title,
+                  })
+            );
+            setActiveSessionId(created.id);
+            bumpTools();
+          }
         }
 
         const parts: Array<
@@ -1882,6 +2049,8 @@ export default function App() {
             agent: effectiveAgent,
             trustMode: trustModeRef.current,
             ...(sendModelKey ? { autoCompactByModel: { [sendModelKey]: autoCompact } } : {}),
+            toolsPreset: sendTools.toolsPreset,
+            disabledTools: sendTools.disabledTools,
           },
           machine
         );
@@ -1890,6 +2059,7 @@ export default function App() {
           agent: effectiveAgent || undefined,
           variant: safeVariant,
           parts,
+          chatTools: toChatToolsPayload(sendTools, sendToolsCatalog),
         });
       } catch (e) {
         if (sid) {
@@ -1902,8 +2072,9 @@ export default function App() {
     },
     [
       activeMachine,
-      activeDirectory,
-      activeProjectsRoot,
+      activeToolsDirectory,
+      activeToolsDraftKey,
+      primaryTabs.activeTabId,
       activeSessionId,
       selectedModel,
       selectedAgent,
@@ -2421,20 +2592,41 @@ export default function App() {
     setSessionStatuses((prev) => ({ ...prev, [pending.sessionId]: { type: "busy" } }));
     void oc
       .getSessionTodos(pending.directory, pending.sessionId)
-      .then((freshTodos) => {
+      .then(async (freshTodos) => {
         const effectiveTodos = freshTodos.length > 0 ? freshTodos : sessionTodos;
+        const resumeIdentity: ChatToolsIdentity = {
+          machine: pending.machine,
+          directory: pending.directory,
+          sessionId: pending.sessionId,
+        };
+        // Fail closed: prepareForSend rejects when saved prefs or a restrictive catalog
+        // cannot be loaded, so we never resume with an accidental permissive `all` filter.
+        const prepared = await toolsControllerRef.current.prepareForSend(
+          resumeIdentity,
+          () =>
+            getStudioApi(pending.machine)
+              .getSessionPrefs(pending.sessionId)
+              .then((r) => r.prefs),
+          () => getStudioApi(pending.machine).getToolsCatalog(pending.directory)
+        );
         return oc.sendPromptAsync(pending.directory, pending.sessionId, {
           model: pending.model,
           agent: pending.agent || undefined,
           variant: pending.variant,
           parts: buildCompactionResumeParts(effectiveTodos),
+          chatTools: toChatToolsPayload(
+            normalizeChatToolsPreferences(prepared.preferences),
+            prepared.catalog
+          ),
         });
       })
       .then(() => {
         showToast("Auto-compact finished — resuming agent");
       })
-      .catch(() => {
+      .catch((e) => {
+        // Fail closed: the resume prompt was NOT sent (prefs/catalog unavailable).
         setSessionStatuses((prev) => ({ ...prev, [pending.sessionId]: { type: "idle" } }));
+        showToast(e instanceof Error ? e.message : "Failed to resume after auto-compact");
       });
   }, [isBusy, isPrimaryCompacting, isPostCompaction, activeSessionId, sessionTodos, showToast]);
 
@@ -2492,6 +2684,12 @@ export default function App() {
 
     const pullPrefs = async () => {
       try {
+        const toolsInput: ChatToolsIdentity = {
+          machine,
+          directory: activeToolsDirectory,
+          sessionId: sid,
+        };
+        const toolsToken = toolsControllerRef.current.activeToken(toolsInput);
         const res = await getStudioApi(machine).getSessionPrefs(sid);
         const prefs = res?.prefs;
         if (cancelled || !prefs || prefs.sessionId !== activeSessionIdRef.current) return;
@@ -2551,6 +2749,10 @@ export default function App() {
         } else {
           setLegacySessionAutoCompact(null);
         }
+        // Legacy prefs without tools fields normalize to `all`; stale/other-chat
+        // responses are rejected by the controller's identity token.
+        const appliedTools = toolsControllerRef.current.applyPrefs(toolsInput, toolsToken, prefs);
+        if (appliedTools) bumpTools();
       } catch {
         // Older gateway without /session-prefs gracefully falls back to message-based sync below
       }
@@ -2571,7 +2773,7 @@ export default function App() {
       window.removeEventListener("focus", onFocus);
       clearInterval(id);
     };
-  }, [activeMachine, activeSessionId]);
+  }, [activeMachine, activeSessionId, activeToolsDirectory, bumpTools]);
 
   const sessionRunSettings = useMemo(
     () => extractSessionRunSettings(visibleMessages),
@@ -3316,6 +3518,7 @@ export default function App() {
           catalog={catalog}
           selectedModel={selectedModel}
           onSelectModel={handleSelectModel}
+          onRefreshModels={refreshProviders}
           onSyncLocal={async () => {
             const res = await getStudioApi(activeMachine).syncLocalProviders();
             await refreshProviders();
@@ -3328,6 +3531,9 @@ export default function App() {
           onSelectAgent={handleSelectAgent}
           trustMode={trustMode}
           onChangeTrustMode={(m) => void handleChangeTrustMode(m)}
+          toolsPreferences={activeToolsPreferences}
+          toolsCatalog={activeToolsCatalog ?? undefined}
+          onToolsChange={handleToolsChange}
           reasoningEffort={reasoningEffort}
           onSelectEffort={handleSelectEffort}
           contextUsed={contextUsed}
@@ -3499,6 +3705,9 @@ export default function App() {
                     onSelectAgent={handleSelectAgent}
                     trustMode={trustMode}
                     onChangeTrustMode={(m) => void handleChangeTrustMode(m)}
+                    toolsPreferences={activeToolsPreferences}
+                    toolsCatalog={activeToolsCatalog ?? undefined}
+                    onToolsChange={handleToolsChange}
                   />
                   <ModelPicker
                     catalog={catalog}
@@ -3506,6 +3715,7 @@ export default function App() {
                     compact
                     onSelect={handleSelectModel}
                     onOpenProviders={() => openSettings("providers")}
+                    onRefreshModels={refreshProviders}
                     onSyncLocal={async () => {
                       const res = await getStudioApi(activeMachine).syncLocalProviders();
                       await refreshProviders();
@@ -3657,18 +3867,47 @@ export default function App() {
             if (!activeDirectory) return;
             void getOcApi(activeMachine)
               .abortSession(activeDirectory, childSessionId)
-              .then(() => {
+              .then(async () => {
                 // Background child: the engine sends no notice on cancel — wake the orchestrator ourselves.
                 const notice = buildBackgroundCancelNotice(messagesRef.current, childSessionId, reason);
                 if (notice) {
-                  void getOcApi(activeMachine)
-                    .sendPromptAsync(activeDirectory, notice.parentSessionId, {
-                      agent: notice.agent,
-                      model: notice.model,
-                      variant: notice.variant,
-                      parts: [{ type: "text", text: notice.text, synthetic: true }],
-                    })
-                    .catch(() => {});
+                  const noticeIdentity: ChatToolsIdentity = {
+                    machine: activeMachine,
+                    directory: activeDirectory,
+                    sessionId: notice.parentSessionId,
+                  };
+                  try {
+                    // Preparing an inactive parent must never clobber the visible chat's
+                    // picker; the controller scopes prefs/catalog to this identity.
+                    const prepared = await toolsControllerRef.current.prepareForSend(
+                      noticeIdentity,
+                      () =>
+                        getStudioApi(activeMachine)
+                          .getSessionPrefs(notice.parentSessionId)
+                          .then((r) => r.prefs),
+                      () => getStudioApi(activeMachine).getToolsCatalog(activeDirectory)
+                    );
+                    await getOcApi(activeMachine).sendPromptAsync(
+                      activeDirectory,
+                      notice.parentSessionId,
+                      {
+                        agent: notice.agent,
+                        model: notice.model,
+                        variant: notice.variant,
+                        parts: [{ type: "text", text: notice.text, synthetic: true }],
+                        chatTools: toChatToolsPayload(
+                          normalizeChatToolsPreferences(prepared.preferences),
+                          prepared.catalog
+                        ),
+                      }
+                    );
+                  } catch (e) {
+                    // Fail closed: never wake the orchestrator with a permissive `all`
+                    // filter when its saved prefs/catalog could not be loaded.
+                    showToast(
+                      e instanceof Error ? e.message : "Failed to resume background notice"
+                    );
+                  }
                 }
                 showToast(
                   reason

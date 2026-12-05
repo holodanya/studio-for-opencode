@@ -31,17 +31,25 @@ try {
 if (-not $alreadyUp) {
   $env:STUDIO_PORT = "$Port"
   $env:OPENCODE_PORT = "$EnginePort"
-  $env:OPENCODE_CONFIG = Join-Path $root 'config\opencode.studio.json'
+  $studioConfig = Join-Path $root 'config\opencode.studio.json'
+  $configCmdPart = ""
+  if (Test-Path $studioConfig) {
+    $env:OPENCODE_CONFIG = $studioConfig
+    $configCmdPart = "set OPENCODE_CONFIG=$studioConfig&& "
+  }
 
   $outLog = Join-Path $logsDir 'studio-stdout.log'
   $errLog = Join-Path $logsDir 'studio-stderr.log'
 
   # Launch completely detached via WMI/CIM Win32_Process so no stdout/stderr
   # handles are inherited by caller shells or AI-CommandRunner.
-  $cmdLine = "cmd.exe /c `"set STUDIO_PORT=$Port&& set OPENCODE_PORT=$EnginePort&& set OPENCODE_CONFIG=$root\config\opencode.studio.json&& node.exe `"$serverEntry`" 1>`"$outLog`" 2>`"$errLog`"`""
+  $cmdLine = "cmd.exe /c `"set STUDIO_PORT=$Port&& set OPENCODE_PORT=$EnginePort&& ${configCmdPart}node.exe `"$serverEntry`" 1>`"$outLog`" 2>`"$errLog`"`""
+  # ShowWindow=0: without it the console (Windows Terminal) window stays open next to Studio.
+  $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
   $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
     CommandLine = $cmdLine
     CurrentDirectory = $root
+    ProcessStartupInformation = $startup
   }
   if ($created.ReturnValue -ne 0) {
     throw "Failed to spawn detached Studio for OpenCode process (WMI code $($created.ReturnValue))"

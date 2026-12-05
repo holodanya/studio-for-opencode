@@ -52,6 +52,13 @@ import {
   type WatchdogMode,
 } from "../lib/subagentWatchdog";
 import { buildCompactionResumeParts, type ContinuePromptPayload } from "../lib/abortedResume";
+import {
+  ChatToolsSessionController,
+  isRestrictiveToolsPreset,
+  normalizeChatToolsPreferences,
+  toChatToolsPayload,
+  type ChatToolsIdentity,
+} from "../lib/chatToolsSession";
 import { formatShortcut } from "../lib/shortcuts";
 import {
   buildAutoReviewRejectFeedback,
@@ -63,6 +70,7 @@ import {
   AutoCompactSettings,
   AutoReviewRejectMode,
   AutoReviewUiState,
+  ChatToolsPreset,
   MachineTarget,
   OcAgent,
   OcMessageBundle,
@@ -99,6 +107,28 @@ export interface SplitPaneTarget {
   machine: MachineTarget;
   directory: string;
   sessionId: string | null;
+}
+
+/**
+ * Tools identity for this pane. Draft (null-session) identities add a stable `draftKey`
+ * so two "New chat" tabs in the same project can never share/bleed picker state. The
+ * controller includes `draftKey` in the identity key for null-session identities itself.
+ */
+type ToolsIdentityInput = ChatToolsIdentity & { draftKey?: string };
+
+function makeToolsIdentity(
+  machine: MachineTarget,
+  directory: string,
+  sessionId: string | null,
+  draftKey?: string | null
+): ToolsIdentityInput {
+  if (sessionId) return { machine, directory, sessionId };
+  return {
+    machine,
+    directory,
+    sessionId,
+    draftKey: draftKey || `${machine}\u0000${directory}`,
+  };
 }
 
 interface SplitPaneProps {
@@ -288,11 +318,26 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   const dispatchingQueueRef = useRef(false);
   const targetRef = useRef(target);
   targetRef.current = target;
+  const activeTabIdRef = useRef<string | null>(activeTabId);
+  activeTabIdRef.current = activeTabId;
 
   const lastSyncedSessionMsgRef = useRef<string | null>(null);
   const lastPrefsUpdatedAtRef = useRef<number>(0);
   const catalogRef = useRef<OcProviderCatalog | null>(null);
   catalogRef.current = catalog;
+  // Per-chat Tools (MCP/group) filters. Bound to machine+directory+session during
+  // render so switching chats resolves to `all` before any send can run.
+  const toolsControllerRef = useRef(new ChatToolsSessionController());
+  const [, setToolsRevision] = useState(0);
+  const bumpTools = useCallback(() => setToolsRevision((v) => v + 1), []);
+  const toolsIdentity: ToolsIdentityInput = makeToolsIdentity(
+    machine,
+    directory,
+    sessionId,
+    activeTabId
+  );
+  const activeToolsPreferences = toolsControllerRef.current.bind(toolsIdentity);
+  const activeToolsCatalog = toolsControllerRef.current.catalogFor({ machine, directory });
   const lastAutoCompactedKeyRef = useRef<string | null>(null);
   const lastAutoCompactAtRef = useRef<number>(0);
   const compactingInFlightRef = useRef<boolean>(false);
@@ -343,6 +388,24 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   useEffect(() => {
     void refreshCatalog();
   }, [refreshCatalog]);
+
+  // Tools catalog is read lazily per machine+directory only (never per session).
+  // The controller caches/dedupes and never applies a stale directory response.
+  useEffect(() => {
+    if (!directory) return;
+    const m = machine;
+    const dir = directory;
+    if (toolsControllerRef.current.catalogFor({ machine: m, directory: dir })) return;
+    let cancelled = false;
+    void toolsControllerRef.current
+      .ensureCatalog({ machine: m, directory: dir }, (d) => getStudioApi(m).getToolsCatalog(d))
+      .then(() => {
+        if (!cancelled) bumpTools();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [machine, directory, bumpTools]);
 
   // Keep local LM Studio context length automatically synced in Split Pane too
   useEffect(() => {
@@ -691,19 +754,41 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
     setSessionStatuses((prev) => ({ ...prev, [pending.sessionId]: { type: "busy" } }));
     void oc
       .getSessionTodos(pending.directory, pending.sessionId)
-      .then((freshTodos) =>
-        oc.sendPromptAsync(pending.directory, pending.sessionId, {
+      .then(async (freshTodos) => {
+        const resumeIdentity: ChatToolsIdentity = {
+          machine: pending.machine,
+          directory: pending.directory,
+          sessionId: pending.sessionId,
+        };
+        const resumeToken = toolsControllerRef.current.activeToken(resumeIdentity);
+        // Same contract as an interactive send: load the chat's saved filters first and
+        // abort the resume if the catalog needed for a restrictive preset is unavailable.
+        const prepared = await toolsControllerRef.current.prepareForSend(
+          resumeIdentity,
+          () =>
+            getStudioApi(pending.machine)
+              .getSessionPrefs(pending.sessionId)
+              .then((r) => r?.prefs ?? null),
+          () => getStudioApi(pending.machine).getToolsCatalog(pending.directory)
+        );
+        const resumeTools = normalizeChatToolsPreferences(prepared.preferences);
+        if (isRestrictiveToolsPreset(resumeTools.toolsPreset) && !prepared.catalog) {
+          throw new Error("Tool catalog unavailable — refusing to resume with an unfiltered tool set");
+        }
+        if (prepared.catalog && toolsControllerRef.current.isCurrent(resumeToken)) bumpTools();
+        return oc.sendPromptAsync(pending.directory, pending.sessionId, {
           model: pending.model,
           agent: pending.agent || undefined,
           variant: pending.variant,
           parts: buildCompactionResumeParts(freshTodos),
-        })
-      )
+          chatTools: toChatToolsPayload(resumeTools, prepared.catalog),
+        });
+      })
       .then(() => showToast("Right pane auto-compact finished — resuming"))
       .catch(() => {
         setSessionStatuses((prev) => ({ ...prev, [pending.sessionId]: { type: "idle" } }));
       });
-  }, [isBusy, isPaneCompactingNow, isPostCompaction, sessionId, showToast]);
+  }, [isBusy, isPaneCompactingNow, isPostCompaction, sessionId, showToast, bumpTools]);
 
   // Independent Auto-Compact trigger for right pane
   useEffect(() => {
@@ -754,23 +839,49 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         trustMode?: TrustMode;
         autoCompact?: AutoCompactSettings;
         autoCompactByModel?: AutoCompactByModelMap;
-      }
+        toolsPreset?: ChatToolsPreset;
+        disabledTools?: string[];
+      },
+      machineOverride?: MachineTarget
     ) => {
       if (!sid) return;
-      lastPrefsUpdatedAtRef.current = Math.max(lastPrefsUpdatedAtRef.current, Date.now() + 500);
-      void getStudioApi(machine)
+      const targetMachine = machineOverride || machine;
+      const directoryForSave = directory;
+      // Capture a save token for the identity this save actually targets. It is null for
+      // an old/inactive chat (e.g. a send for a previously visible session), which must
+      // still persist to that sid but must NEVER move the current pane's prefs clock.
+      const saveTarget = toolsControllerRef.current.beginSave({
+        machine: targetMachine,
+        directory: directoryForSave,
+        sessionId: sid,
+      });
+      if (saveTarget) {
+        lastPrefsUpdatedAtRef.current = Math.max(lastPrefsUpdatedAtRef.current, Date.now() + 500);
+      }
+      void getStudioApi(targetMachine)
         .saveSessionPrefs({ sessionId: sid, ...partial })
         .then((res) => {
-          if (res?.prefs?.updatedAt) {
-            lastPrefsUpdatedAtRef.current = Math.max(
-              lastPrefsUpdatedAtRef.current,
-              res.prefs.updatedAt
-            );
+          if (!res?.prefs?.updatedAt) return;
+          if (!toolsControllerRef.current.isSaveCurrent(saveTarget)) return;
+          // Successful save for the still-current identity: release the local-dirty guard
+          // and adopt the server-canonical prefs so later remote polls may apply again.
+          toolsControllerRef.current.acknowledgeSave(saveTarget, res.prefs);
+          const cur = targetRef.current;
+          if (
+            cur.machine !== targetMachine ||
+            cur.directory !== directoryForSave ||
+            cur.sessionId !== sid
+          ) {
+            return;
           }
+          lastPrefsUpdatedAtRef.current = Math.max(
+            lastPrefsUpdatedAtRef.current,
+            res.prefs.updatedAt
+          );
         })
         .catch(() => {});
     },
-    [machine]
+    [machine, directory]
   );
 
   // Sync per-session preferences (model, reasoning, auto-compact) from host Gateway
@@ -785,9 +896,22 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
 
     const pullPrefs = async () => {
       try {
+        const toolsInput: ChatToolsIdentity = { machine, directory, sessionId: sid };
+        const toolsToken = toolsControllerRef.current.activeToken(toolsInput);
         const res = await getStudioApi(machine).getSessionPrefs(sid);
         const prefs = res?.prefs;
         if (cancelled || !prefs || prefs.sessionId !== targetRef.current.sessionId) return;
+        // A response for a chat that is no longer the visible one (switched tab/machine/
+        // directory while the request was in flight) must not move the current prefs clock.
+        const cur = targetRef.current;
+        if (
+          cur.machine !== machine ||
+          cur.directory !== directory ||
+          cur.sessionId !== sid ||
+          !toolsControllerRef.current.isCurrent(toolsToken)
+        ) {
+          return;
+        }
         if (prefs.updatedAt <= lastPrefsUpdatedAtRef.current) return;
         lastPrefsUpdatedAtRef.current = prefs.updatedAt;
 
@@ -840,6 +964,10 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         } else {
           setLegacySessionAutoCompact(null);
         }
+        // Legacy prefs without tools fields normalize to `all`; stale/other-chat
+        // responses are rejected by the controller's identity token.
+        const appliedTools = toolsControllerRef.current.applyPrefs(toolsInput, toolsToken, prefs);
+        if (appliedTools) bumpTools();
       } catch {
         // Older gateway without /session-prefs falls back to message-based sync below
       }
@@ -857,7 +985,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       clearInterval(id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [machine, sessionId]);
+  }, [machine, sessionId, directory, bumpTools]);
 
   const handleSelectPaneAgent = useCallback(
     (name: string) => {
@@ -893,6 +1021,28 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       );
     },
     [persistPanePrefs, sessionId, directory, machine, permissions, handleAutoReviewPermission, showToast]
+  );
+
+  const handleToolsChange = useCallback(
+    (value: { toolsPreset: ChatToolsPreset; disabledTools: string[] }) => {
+      const cur = targetRef.current;
+      const input: ToolsIdentityInput = makeToolsIdentity(
+        cur.machine,
+        cur.directory,
+        cur.sessionId,
+        activeTabIdRef.current
+      );
+      const next = toolsControllerRef.current.applyPicker(input, value);
+      if (!next) return;
+      bumpTools();
+      // Persist to the chat the change was made in (never to a stale/other session).
+      persistPanePrefs(
+        input.sessionId,
+        { toolsPreset: next.toolsPreset, disabledTools: next.disabledTools },
+        cur.machine
+      );
+    },
+    [bumpTools, persistPanePrefs]
   );
 
   // Shift+Tab toggles Plan <-> Orchestrator for this pane while it is focused
@@ -957,16 +1107,82 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       attachments: ComposerAttachment[],
       opts?: { rawParts?: ContinuePromptPayload["parts"] }
     ) => {
-      if (!directory) return;
-      const oc = getOcApi(machine);
-      let sid = sessionId;
+      // Capture the target this send was started for. Every async step below (create,
+      // prefs load, catalog load, persist) must use these, never the live props.
+      const captured = targetRef.current;
+      const sendMachine = captured.machine;
+      const sendDirectory = captured.directory;
+      const initialSid = captured.sessionId;
+      const capturedTabId = activeTabIdRef.current;
+      if (!sendDirectory) return;
+      const oc = getOcApi(sendMachine);
+      let sid = initialSid;
+      const sendIdentity: ToolsIdentityInput = makeToolsIdentity(
+        sendMachine,
+        sendDirectory,
+        initialSid,
+        capturedTabId
+      );
+      const sendToken = toolsControllerRef.current.activeToken(sendIdentity);
+      const sendTrustMode = trustMode;
+      const sendModel = selectedModel;
+      const sendAgent = paneAgent;
+      const sendEffort = reasoningEffort;
+      const sendAutoCompact = autoCompact;
       setLastAbortedSessionId(null);
       try {
+        // Load the chat's saved filters (null for a new/draft chat -> keep the local
+        // draft picker) and the catalog before sending. A catalog failure must abort the
+        // send instead of silently falling back to "All" and running unfiltered tools.
+        const prepared = await toolsControllerRef.current.prepareForSend(
+          sendIdentity,
+          () =>
+            initialSid
+              ? getStudioApi(sendMachine)
+                  .getSessionPrefs(initialSid)
+                  .then((r) => r?.prefs ?? null)
+              : Promise.resolve(null),
+          () => getStudioApi(sendMachine).getToolsCatalog(sendDirectory)
+        );
+        let sendTools = normalizeChatToolsPreferences(prepared.preferences);
+        let sendToolsCatalog = prepared.catalog;
+        if (isRestrictiveToolsPreset(sendTools.toolsPreset) && !sendToolsCatalog) {
+          throw new Error("Tool catalog unavailable — refusing to send with an unfiltered tool set");
+        }
+        if (toolsControllerRef.current.isCurrent(sendToken)) bumpTools();
+
         if (!sid) {
-          const created = await oc.createSession(directory, { trustMode });
+          const created = await oc.createSession(sendDirectory, { trustMode: sendTrustMode });
+          onSessionListChanged(sendMachine, sendDirectory, created);
+          // Only adopt/bind + move the visible target if the draft is still the active
+          // chat. A user who switched tab/directory while create was in flight keeps
+          // their current target; this stale send just goes to its new session.
+          const stillCurrent =
+            toolsControllerRef.current.isCurrent(sendToken) &&
+            targetRef.current.machine === sendMachine &&
+            targetRef.current.directory === sendDirectory &&
+            targetRef.current.sessionId === null &&
+            activeTabIdRef.current === capturedTabId;
+          if (stillCurrent) {
+            // Preserve picker edits made while the session was being created.
+            const latestDraftTools = normalizeChatToolsPreferences(
+              toolsControllerRef.current.snapshotFor(sendIdentity)
+            );
+            if (isRestrictiveToolsPreset(latestDraftTools.toolsPreset) && !sendToolsCatalog) {
+              throw new Error(
+                "Tool catalog unavailable — refusing to send with an unfiltered tool set"
+              );
+            }
+            sendTools = latestDraftTools;
+            toolsControllerRef.current.adopt(
+              { machine: sendMachine, directory: sendDirectory, sessionId: created.id },
+              latestDraftTools,
+              sendToken
+            );
+            bumpTools();
+            onChangeTarget({ machine: sendMachine, directory: sendDirectory, sessionId: created.id });
+          }
           sid = created.id;
-          onSessionListChanged(machine, directory, created);
-          onChangeTarget({ machine, directory, sessionId: created.id });
         }
 
         const parts: Array<
@@ -993,26 +1209,31 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           });
         }
 
-        const provMeta = catalog?.all.find((p) => p.id === selectedModel?.providerID);
-        const validVariants = resolveSupportedVariants(
-          provMeta?.models?.[selectedModel?.modelID || ""]
-        );
-        const safeVariant = resolveActiveVariant(validVariants, reasoningEffort) ?? undefined;
+        const provMeta = catalog?.all.find((p) => p.id === sendModel?.providerID);
+        const validVariants = resolveSupportedVariants(provMeta?.models?.[sendModel?.modelID || ""]);
+        const safeVariant = resolveActiveVariant(validVariants, sendEffort) ?? undefined;
 
         setSessionStatuses((prev) => ({ ...prev, [sid!]: { type: "busy" } }));
-        const sendModelKey = getModelKey(selectedModel);
-        persistPanePrefs(sid, {
-          model: selectedModel,
-          reasoningEffort,
-          agent: paneAgent,
-          trustMode,
-          ...(sendModelKey ? { autoCompactByModel: { [sendModelKey]: autoCompact } } : {}),
-        });
-        await oc.sendPromptAsync(directory, sid, {
-          model: selectedModel || undefined,
-          agent: paneAgent || undefined,
+        const sendModelKey = getModelKey(sendModel);
+        persistPanePrefs(
+          sid,
+          {
+            model: sendModel,
+            reasoningEffort: sendEffort,
+            agent: sendAgent,
+            trustMode: sendTrustMode,
+            ...(sendModelKey ? { autoCompactByModel: { [sendModelKey]: sendAutoCompact } } : {}),
+            toolsPreset: sendTools.toolsPreset,
+            disabledTools: sendTools.disabledTools,
+          },
+          sendMachine
+        );
+        await oc.sendPromptAsync(sendDirectory, sid, {
+          model: sendModel || undefined,
+          agent: sendAgent || undefined,
           variant: safeVariant,
           parts,
+          chatTools: toChatToolsPayload(sendTools, sendToolsCatalog),
         });
       } catch (e) {
         if (sid) setSessionStatuses((prev) => ({ ...prev, [sid!]: { type: "idle" } }));
@@ -1020,9 +1241,6 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       }
     },
     [
-      machine,
-      directory,
-      sessionId,
       trustMode,
       selectedModel,
       paneAgent,
@@ -1030,6 +1248,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       autoCompact,
       catalog,
       persistPanePrefs,
+      bumpTools,
       onChangeTarget,
       onSessionListChanged,
       showToast,
@@ -1279,6 +1498,9 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
             onSelectAgent={handleSelectPaneAgent}
             trustMode={trustMode}
             onChangeTrustMode={handleChangePaneTrust}
+            toolsPreferences={activeToolsPreferences}
+            toolsCatalog={activeToolsCatalog ?? undefined}
+            onToolsChange={handleToolsChange}
           />
           <ModelPicker
             catalog={catalog}
@@ -1439,21 +1661,54 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           return getOcApi(machine).listMessages(directory, childSessionId);
         }}
         onAbortSubagent={(childSessionId, reason) => {
-          if (!directory) return;
-          void getOcApi(machine)
-            .abortSession(directory, childSessionId)
-            .then(() => {
+          const noticeMachine = machine;
+          const noticeDirectory = directory;
+          if (!noticeDirectory) return;
+          void getOcApi(noticeMachine)
+            .abortSession(noticeDirectory, childSessionId)
+            .then(async () => {
               // Background child: the engine sends no notice on cancel — wake the orchestrator ourselves.
               const notice = buildBackgroundCancelNotice(messages, childSessionId, reason);
               if (notice) {
-                void getOcApi(machine)
-                  .sendPromptAsync(directory, notice.parentSessionId, {
-                    agent: notice.agent,
-                    model: notice.model,
-                    variant: notice.variant,
-                    parts: [{ type: "text", text: notice.text, synthetic: true }],
-                  })
-                  .catch(() => {});
+                try {
+                  const noticeIdentity: ChatToolsIdentity = {
+                    machine: noticeMachine,
+                    directory: noticeDirectory,
+                    sessionId: notice.parentSessionId,
+                  };
+                  const noticeToken = toolsControllerRef.current.activeToken(noticeIdentity);
+                  const prepared = await toolsControllerRef.current.prepareForSend(
+                    noticeIdentity,
+                    () =>
+                      getStudioApi(noticeMachine)
+                        .getSessionPrefs(notice.parentSessionId)
+                        .then((r) => r?.prefs ?? null),
+                    () => getStudioApi(noticeMachine).getToolsCatalog(noticeDirectory)
+                  );
+                  const noticeTools = normalizeChatToolsPreferences(prepared.preferences);
+                  if (isRestrictiveToolsPreset(noticeTools.toolsPreset) && !prepared.catalog) {
+                    throw new Error(
+                      "Tool catalog unavailable — refusing to send an unfiltered wake-up notice"
+                    );
+                  }
+                  if (prepared.catalog && toolsControllerRef.current.isCurrent(noticeToken)) {
+                    bumpTools();
+                  }
+                  await getOcApi(noticeMachine).sendPromptAsync(
+                    noticeDirectory,
+                    notice.parentSessionId,
+                    {
+                      agent: notice.agent,
+                      model: notice.model,
+                      variant: notice.variant,
+                      parts: [{ type: "text", text: notice.text, synthetic: true }],
+                      chatTools: toChatToolsPayload(noticeTools, prepared.catalog),
+                    }
+                  );
+                } catch {
+                  // Never fail open: if tools prefs/catalog cannot be resolved, skip the
+                  // synthetic wake-up rather than running with all tools enabled.
+                }
               }
               showToast(
                 reason
