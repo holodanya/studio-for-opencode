@@ -8,7 +8,8 @@ are not supported and should be upgraded.
 
 | Version | Supported |
 | --- | --- |
-| `0.1.0-beta.2` (latest) | ✅ |
+| `0.1.0-beta.3` (latest) | ✅ |
+| `0.1.0-beta.2` | ❌ |
 | `0.1.0-beta.1` | ❌ |
 | any older release | ❌ |
 

@@ -7,8 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] — 2026-12-05
+
 ### Added
 
+- **Reworked ModelPicker** (`ui/src/components/ModelPicker.tsx`,
+  `ui/src/lib/modelPicker.ts`): quick-access Recent & Pinned models, dynamic
+  provider filter pills, collapsible provider accordions, trait-aware search
+  (`thinking`, `vision`, `free`, `local`), keyboard navigation (`↑↓`/`↵`/`Esc`),
+  and built-in loading/retry states.
+- **Per-chat Tools & MCP Switcher** (`server/src/sessionPrefs.ts`,
+  `ui/src/components/ChatToolsPicker.tsx`, `ui/src/lib/chatTools*.ts`): toggle
+  built-in tool groups and MCP servers per chat directly from the TopBar and
+  Split View with safe session reset verification.
+- **Two-tier subagent presets** (`server/src/subagents.ts`,
+  `ui/src/components/SubagentsPanel.tsx`): routes parallel `coder` to
+  `DeepSeek V4.1 Flash (high)` and adds escalation-only `senior-coder`
+  (`DeepSeek V4 Pro low`) alongside `architect`, `reviewer`, `explorer`, and
+  `general`.
 - **OpenCode Go multi-subscription key pool** (`server/src/opencodeGoPool.ts`,
   `server/src/opencodeGoProxy.ts`, `server/src/nanoGptFallback.ts`,
   `plugins/opencode-go-pool.js`, `ui/src/components/GoPoolPanel.tsx`):
@@ -16,10 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAI/Anthropic/Google wire routing, optional NanoGPT subscription fallback
   when all Go keys are exhausted (`STUDIO_NANOGPT_FALLBACK=0` to opt out),
   active-key display in Quotas, and portable bundle packaging.
-- **Quota-rebalanced OpenCode Go subagent preset** (`server/src/subagents.ts`,
-  `ui/src/components/SubagentsPanel.tsx`): routes `coder` to `MiMo-V2.6-Pro`,
-  `architect` to `DeepSeek V4 Pro`, `general` to `DeepSeek V4.1 Flash`, and
-  keeps `reviewer` on `GLM-5.3` to reduce monthly Go quota burn.
 - **Per-chat Trust Mode** (`server/src/sessionTrust.ts`,
   `ui/src/components/ChatModeControls.tsx`): isolates `Ask`, `Auto-Review`, and
   `Full Access` per chat (and its subagent children) so split-view chats never
@@ -32,6 +44,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Clean-install & upgrade model-list disappearance** (`server/src/config.ts`,
+  `server/src/index.ts`, `server/src/proxy.ts`, `ui/src/App.tsx`,
+  `ui/src/lib/modelPicker.ts`, `ui/src/components/ModelPicker.tsx`,
+  `desktop/src/main.ts`):
+  - Only register `plugins/opencode-go-pool.js` in OpenCode config when the Go
+    key pool is actually enabled with at least one key (eliminates the 40-90s
+    first-boot `bun install` stall that caused `GET /provider` to time out on
+    clean machines — cold `/provider` now responds in < 1s).
+  - Sanitize stale or moved `file://` plugin URLs in `state/opencode.runtime.json`
+    on startup and across portable updates, and automatically fall back to the
+    portable runtime config in fresh non-portable git clones.
+  - Protect read-only cold-init engine probes (`/provider`, `/provider/auth`,
+    `/mcp`, `/config`, `/agent`) from upstream aborts so OpenCode 1.19.6
+    `Instance.state()` is never poisoned with HTTP `499`.
+  - Keep built-in free OpenCode models available even when `connected` is empty,
+    retry provider loading on cold start even with zero projects, fall back to
+    unscoped `/provider` on directory errors, auto-reset stale provider filters,
+    and show a clickable Retry / Browse All control in `ModelPicker`.
+- **Windows console window flash** (`scripts/Start-OpenCodeStudio.ps1`): start
+  the detached Studio server with `ShowWindow=0`.
 - **Engine reload stability** (`server/src/engineReload.ts`,
   `server/src/providers.ts`): serialized per-directory reloads, excluded root
   workspace instance from disposal, added post-settle verification, and added a
@@ -109,5 +141,6 @@ First public beta of **Studio for OpenCode**.
 - Studio and engine bind to `127.0.0.1` only.
 - No telemetry; prompts are sent only to the provider the user configures.
 
+[0.1.0-beta.3]: https://github.com/holodanya/studio-for-opencode/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/holodanya/studio-for-opencode/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/holodanya/studio-for-opencode/releases/tag/v0.1.0-beta.1

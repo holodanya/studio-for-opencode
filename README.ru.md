@@ -6,7 +6,7 @@
 
 [English](README.md) · **Русский**
 
-> **⚠️ БЕТА / В РАЗРАБОТКЕ.** Версия `0.1.0-beta.2` (2026-12-01) — ранняя и неполная
+> **⚠️ БЕТА / В РАЗРАБОТКЕ.** Версия `0.1.0-beta.3` (2026-12-05) — ранняя и неполная
 > бета. Ожидай шероховатости, недостающие функции и случайные сбои. Не
 > полагайся на неё для важной работы без регулярных резервных копий.
 
@@ -75,13 +75,13 @@ Windows, запускается сразу со встроенными бесп�
 1. Открой страницу
    [Releases](https://github.com/holodanya/studio-for-opencode/releases)
    и скачай **ZIP-архив**:
-   `Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip`
+   `Studio-for-OpenCode-0.1.0-beta.3-win-x64-portable.zip`
    (не зелёную кнопку "Code").
 2. Скачай соответствующий файл `.sha256`.
 3. Проверь скачанный архив (PowerShell):
 
    ```powershell
-   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.2-win-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\Studio-for-OpenCode-0.1.0-beta.3-win-x64-portable.zip -Algorithm SHA256
    ```
 
    Сравни результат с хешем в файле `.sha256`. Если не совпадает — скачай заново.

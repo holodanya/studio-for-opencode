@@ -191,7 +191,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             })}
           </nav>
           <div className="px-2.5 pt-2 border-t border-[#1b202d] text-[10.5px] font-mono text-slate-500">
-            OpenCode v{health?.engine.version || "1.19.6"} · Studio v{health?.studioVersion || "0.1.0-beta.2"}
+            OpenCode v{health?.engine.version || "1.19.6"} · Studio v{health?.studioVersion || "0.1.0-beta.3"}
           </div>
         </div>
 
