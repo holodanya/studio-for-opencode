@@ -92,8 +92,7 @@ export type SubagentRoleId =
   | "architect"
   | "reviewer"
   | "tester"
-  | "general"
-  | "local-coder";
+  | "general";
 
 export type SubagentPresetId =
   | "opencode-go-smart"
@@ -585,7 +584,7 @@ export interface QuotaWindow {
   limit: number | null;
   remaining: number | null;
   percentUsed: number;
-  unit: "percent" | "tokens" | "images" | "usd";
+  unit: "percent" | "tokens" | "images" | "usd" | "credits";
   resetAt: string | null;
 }
 

@@ -34,6 +34,7 @@ import {
   reorderQuotaIds,
   saveQuotaLayoutPrefs,
 } from "../lib/quotaLayout";
+import { formatUsedPercent } from "../lib/quotaFormat";
 
 interface QuotasPanelProps {
   localQuotas: QuotasSnapshot | null;
@@ -118,8 +119,15 @@ function formatWindowValue(w: QuotaWindow): { left: string; right: string } {
   if (w.unit === "percent") {
     const rem = w.remaining !== null ? `${Math.round(w.remaining)}% left` : "";
     return {
-      left: `${Math.round(w.percentUsed)}% used`,
+      left: `${formatUsedPercent(w.percentUsed)} used`,
       right: rem,
+    };
+  }
+  if (w.unit === "credits") {
+    const compact = (value: number | null) => value === null ? "–" : Number(value.toFixed(4));
+    return {
+      left: `${compact(w.used)} / ${compact(w.limit)} credits`,
+      right: `${compact(w.remaining)} left`,
     };
   }
   if (w.unit === "usd") {
@@ -503,9 +511,9 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
 
   return (
     <div className="h-full min-w-0 overflow-hidden flex flex-col">
-      <div className="px-3 py-2.5 border-b border-[#1c212c] flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 text-[12px] font-medium text-slate-200 min-w-0">
-          <Coins className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+      <div className="px-3 py-2.5 border-b border-line flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-200 min-w-0">
+          <Coins className="w-3.5 h-3.5 text-ink-3 shrink-0" />
           <span className="truncate">Quotas &amp; Balances</span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -514,7 +522,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
               type="button"
               onClick={handleResetLayout}
               title="Reset card order & sizes"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-white/[0.06] cursor-pointer"
+              className="p-1.5 rounded-lg text-ink-2 hover:text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -523,7 +531,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
             type="button"
             onClick={onOpenProviders}
             title="Manage provider API keys"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            className="p-1.5 rounded-lg text-ink-2 hover:text-white hover:bg-white/[0.06] cursor-pointer"
           >
             <Sliders className="w-3.5 h-3.5" />
           </button>
@@ -532,7 +540,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
             onClick={onRefresh}
             disabled={loading}
             title="Refresh live balances & quotas"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 cursor-pointer"
+            className="p-1.5 rounded-lg text-ink-2 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -542,48 +550,48 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
       <div ref={listContainerRef} className="flex-1 overflow-y-auto p-3 space-y-3">
         {/* Global 7d summary row */}
         <div className="grid grid-cols-3 gap-1.5">
-          <div className="p-2.5 rounded-xl bg-[#121620] border border-[#1f2636]">
-            <div className="text-[10px] text-slate-500 uppercase tracking-wide">Active</div>
-            <div className="mt-0.5 font-mono text-[13px] font-semibold text-slate-100 tabular-nums">
+          <div className="p-2.5 rounded-xl bg-surface border border-line-medium">
+            <div className="text-meta text-ink-3 ">Active</div>
+            <div className="mt-0.5 font-mono text-[13px] font-semibold text-zinc-100 tabular-nums">
               {totals.connectedCount}
             </div>
-            <div className="text-[10px] text-slate-500">providers</div>
+            <div className="text-caption text-ink-3">providers</div>
           </div>
-          <div className="p-2.5 rounded-xl bg-[#121620] border border-[#1f2636]">
-            <div className="text-[10px] text-slate-500 uppercase tracking-wide">Spend 7d</div>
-            <div className="mt-0.5 font-mono text-[13px] font-semibold text-emerald-300 tabular-nums">
+          <div className="p-2.5 rounded-xl bg-surface border border-line-medium">
+            <div className="text-meta text-ink-3 ">Spend 7d</div>
+            <div className="mt-0.5 font-mono text-[13px] font-semibold text-ink tabular-nums">
               ${totals.cost7d.toFixed(2)}
             </div>
-            <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+            <div className="text-caption text-ink-3 font-mono tabular-nums">
               24h: ${totals.cost24h.toFixed(2)}
             </div>
           </div>
-          <div className="p-2.5 rounded-xl bg-[#121620] border border-[#1f2636]">
-            <div className="text-[10px] text-slate-500 uppercase tracking-wide">Cache Hit</div>
-            <div className="mt-0.5 font-mono text-[13px] font-semibold text-amber-300 tabular-nums">
+          <div className="p-2.5 rounded-xl bg-surface border border-line-medium">
+            <div className="text-meta text-ink-3 ">Cache Hit</div>
+            <div className="mt-0.5 font-mono text-[13px] font-semibold text-ink tabular-nums">
               {totals.cacheHitPct > 0 ? `${totals.cacheHitPct.toFixed(0)}%` : "—"}
             </div>
-            <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+            <div className="text-caption text-ink-3 font-mono tabular-nums">
               {formatCompact(totals.tokens7d)} tok
             </div>
           </div>
         </div>
 
         {loading && mergedCards.length === 0 && (
-          <div className="p-6 text-center text-[12px] text-slate-500">
+          <div className="p-6 text-center text-[12px] text-ink-3">
             Fetching live provider balances &amp; quotas…
           </div>
         )}
 
         {!loading && mergedCards.length === 0 && (
-          <div className="p-5 rounded-2xl bg-[#121620] border border-[#1f2636] text-center space-y-2">
-            <div className="text-[12.5px] text-slate-300">No providers connected yet</div>
+          <div className="p-5 rounded-2xl bg-surface border border-line-medium text-center space-y-2">
+            <div className="text-[12.5px] text-zinc-300">No providers connected yet</div>
             <button
               type="button"
               onClick={onOpenProviders}
-              className="px-3 py-1.5 rounded-xl bg-[#1a2234] hover:bg-[#232e46] border border-[#2f3d5c] text-[11.5px] text-slate-100 cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-elevated hover:bg-active border border-line-strong text-[11.5px] text-zinc-100 cursor-pointer"
             >
-              Connect Providers
+              Connect providers
             </button>
           </div>
         )}
@@ -620,18 +628,18 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                   isWideGrid && effectiveSpan === 2 ? "col-span-2" : ""
                 } ${
                   isOpenCodeGo
-                    ? "bg-[#111824]/95 border-cyan-500/25"
-                    : "bg-[#121620]/95 border-[#202737]"
+                    ? "bg-surface/95 border-line-medium"
+                    : "bg-surface/95 border-line-medium"
                 } ${isDragging ? "opacity-45 scale-[0.985]" : ""} ${
-                  resizingId === card.providerId ? "ring-1 ring-cyan-400/50 select-none" : ""
+                  resizingId === card.providerId ? "ring-1 ring-zinc-400/50 select-none" : ""
                 }`}
               >
                 {/* Drop insertion line indicators */}
                 {isDropBefore && (
-                  <div className="pointer-events-none absolute -top-[6px] left-2 right-2 h-[2.5px] rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)] z-20" />
+                  <div className="pointer-events-none absolute -top-[6px] left-2 right-2 h-px bg-accent z-20" />
                 )}
                 {isDropAfter && (
-                  <div className="pointer-events-none absolute -bottom-[6px] left-2 right-2 h-[2.5px] rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)] z-20" />
+                  <div className="pointer-events-none absolute -bottom-[6px] left-2 right-2 h-px bg-accent z-20" />
                 )}
 
                 <div
@@ -650,37 +658,37 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                     <div className="flex items-start gap-1.5 min-w-0">
                       <span
                         title="Drag to reorder card"
-                        className="mt-0.5 text-slate-600 group-hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
+                        className="mt-0.5 text-ink-4 group-hover:text-ink-2 cursor-grab active:cursor-grabbing shrink-0"
                       >
                         <GripVertical className="w-3.5 h-3.5" />
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           {isLocal ? (
-                            <Cpu className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <Cpu className="w-3.5 h-3.5 text-ink-3 shrink-0" />
                           ) : isOpenCodeGo ? (
-                            <Zap className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                            <Zap className="w-3.5 h-3.5 text-zinc-200 shrink-0" />
                           ) : isFree ? (
-                            <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            <Sparkles className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                           ) : (
-                            <Cloud className="w-3.5 h-3.5 text-[#7aa2ff] shrink-0" />
+                            <Cloud className="w-3.5 h-3.5 text-accent-bright shrink-0" />
                           )}
                           <span
-                            className={`font-semibold text-slate-100 truncate ${
+                            className={`font-semibold text-zinc-100 truncate ${
                               size === "expanded" ? "text-[13px]" : "text-[12px]"
                             }`}
                           >
                             {card.name}
                           </span>
                           {card.status === "live" ? (
-                            <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                            <CheckCircle2 className="w-3 h-3 text-ok shrink-0" />
                           ) : card.status === "error" ? (
-                            <AlertCircle className="w-3 h-3 text-amber-400 shrink-0" />
+                            <AlertCircle className="w-3 h-3 text-warn shrink-0" />
                           ) : null}
                           {size === "normal" && card.plan && (
                             <span
-                              className={`hidden sm:inline font-mono text-[9.5px] truncate ${
-                                isOpenCodeGo ? "text-cyan-300/80" : "text-slate-500"
+                              className={`hidden sm:inline font-mono text-caption truncate ${
+                                isOpenCodeGo ? "text-zinc-200/80" : "text-ink-3"
                               }`}
                             >
                               · {card.plan}
@@ -689,22 +697,22 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                           )}
                         </div>
                         {size === "expanded" && (
-                          <div className="mt-1 flex items-center flex-wrap gap-1.5 text-[10.5px]">
+                          <div className="mt-1 flex items-center flex-wrap gap-1.5 text-meta">
                             {card.plan && (
                               <span
                                 className={`font-mono ${
-                                  isOpenCodeGo ? "text-cyan-300/90" : "text-slate-400"
+                                  isOpenCodeGo ? "text-zinc-200/90" : "text-ink-2"
                                 }`}
                               >
                                 {card.plan}
                               </span>
                             )}
-                            <span className="px-1.5 py-0.2 rounded bg-white/[0.04] border border-white/[0.06] font-mono text-[9.5px] text-slate-400">
+                            <span className="px-1.5 py-0.2 rounded bg-white/[0.04] border border-line font-mono text-caption text-ink-2">
                               {card.machines.join(" · ")}
                             </span>
                             {card.activeSubscription && (
                               <span
-                                className="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 font-mono text-[9.5px] text-cyan-200 truncate max-w-[220px]"
+                                className="px-1.5 py-0.5 rounded bg-zinc-400/10 border border-line-medium font-mono text-caption text-zinc-200 truncate max-w-[220px]"
                                 title={`Active: ${card.activeSubscription.label} · ${card.activeSubscription.maskedKey}`}
                               >
                                 Active: {card.activeSubscription.label} · {card.activeSubscription.maskedKey}
@@ -718,7 +726,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                     {/* Card Controls: Size S/M/L + Span (when wide) + Billing link */}
                     <div className="flex items-center gap-1 shrink-0">
                       <div
-                        className={`inline-flex items-center rounded-md bg-[#0b0e15] border border-white/[0.07] p-0.5 transition-opacity ${
+                        className={`inline-flex items-center rounded-md bg-canvas border border-line p-0.5 transition-opacity ${
                           size === "normal"
                             ? "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
                             : "opacity-100"
@@ -733,10 +741,10 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                               handleSetCardSize(card.providerId, opt.id);
                             }}
                             title={opt.title}
-                            className={`px-1 py-0.5 rounded text-[9px] font-mono leading-none cursor-pointer transition-colors ${
+                            className={`px-1 py-0.5 rounded text-caption font-mono leading-none cursor-pointer transition-colors ${
                               size === opt.id
-                                ? "bg-cyan-500/25 text-cyan-200 font-semibold"
-                                : "text-slate-500 hover:text-slate-200"
+                                ? "bg-zinc-400/25 text-zinc-200 font-semibold"
+                                : "text-ink-3 hover:text-zinc-200"
                             }`}
                           >
                             {opt.short}
@@ -752,7 +760,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                             handleToggleSpan(card.providerId);
                           }}
                           title={effectiveSpan === 2 ? "Half width (1 col)" : "Full width (2 cols)"}
-                          className="p-1 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                          className="p-1 rounded-lg text-ink-3 hover:text-zinc-200 hover:bg-white/[0.06] opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                         >
                           {effectiveSpan === 2 ? (
                             <Columns2 className="w-3 h-3" />
@@ -768,7 +776,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                           target="_blank"
                           rel="noreferrer"
                           title="Open billing dashboard"
-                          className="p-1 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] shrink-0"
+                          className="p-1 rounded-lg text-ink-3 hover:text-zinc-200 hover:bg-white/[0.06] shrink-0"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
@@ -778,11 +786,11 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
 
                   {/* S (COMPACT): Ultra-slim chip strip */}
                   {size === "compact" ? (
-                    <div className="flex items-center flex-wrap gap-1 pl-5 text-[10px] font-mono tabular-nums">
+                    <div className="flex items-center flex-wrap gap-1 pl-5 text-caption font-mono tabular-nums">
                       {card.balances.map((b) => (
                         <span
                           key={b.label}
-                          className="px-1.5 py-0.5 rounded-md bg-[#0c0f16] border border-[#1d2433] text-slate-200"
+                          className="px-1.5 py-0.5 rounded-md bg-canvas border border-line text-zinc-200"
                         >
                           {b.formatted}
                         </span>
@@ -790,24 +798,24 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                       {card.windows.map((w) => {
                         const pctColor =
                           w.percentUsed >= 85
-                            ? "text-rose-300 border-rose-500/30 bg-rose-500/10"
+                            ? "text-err border-line-medium bg-white/[0.04]"
                             : w.percentUsed >= 60
-                              ? "text-amber-300 border-amber-500/30 bg-amber-500/10"
+                              ? "text-ink-2 border-line-medium bg-white/[0.04]"
                               : isOpenCodeGo
-                                ? "text-cyan-300 border-cyan-500/25 bg-cyan-500/10"
-                                : "text-emerald-300 border-emerald-500/25 bg-emerald-500/10";
+                                ? "text-zinc-200 border-line-medium bg-zinc-400/10"
+                                : "text-ink-2 border-line-medium bg-white/[0.04]";
                         return (
                           <span
                             key={w.label}
-                            title={`${w.label}: ${Math.round(w.percentUsed)}% used${w.resetAt ? ` (${formatResetIn(w.resetAt) || ""})` : ""}`}
+                            title={`${w.label}: ${formatUsedPercent(w.percentUsed)} used${w.resetAt ? ` (${formatResetIn(w.resetAt) || ""})` : ""}`}
                             className={`px-1.5 py-0.5 rounded-md border ${pctColor}`}
                           >
-                            {shortWindowLabel(w.label)} {Math.round(w.percentUsed)}%
+                            {shortWindowLabel(w.label)} {formatUsedPercent(w.percentUsed)}
                           </span>
                         );
                       })}
                       {card.balances.length === 0 && card.windows.length === 0 && (
-                        <span className="text-slate-500 truncate">
+                        <span className="text-ink-3 truncate">
                           {hasLocalStats
                             ? `${card.localUsage.messages7d} steps · $${card.localUsage.cost7d.toFixed(2)}`
                             : card.plan || "Connected"}
@@ -822,12 +830,12 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                           {card.balances.map((b) => (
                             <div
                               key={b.label}
-                              className="flex-1 min-w-[96px] px-2 py-1 rounded-lg bg-[#0c0f16] border border-[#1d2433] flex items-center justify-between gap-1.5"
+                              className="flex-1 min-w-[96px] px-2 py-1 rounded-lg bg-canvas border border-line flex items-center justify-between gap-1.5"
                             >
-                              <span className="text-[10px] text-slate-400 truncate">{b.label}</span>
+                              <span className="text-caption text-ink-2 truncate">{b.label}</span>
                               <span
-                                className={`font-mono text-[11px] font-semibold tabular-nums ${
-                                  isLocal ? "text-emerald-300" : "text-slate-100"
+                                className={`font-mono text-meta font-semibold tabular-nums ${
+                                  isLocal ? "text-ink-2" : "text-zinc-100"
                                 }`}
                               >
                                 {b.formatted}
@@ -843,15 +851,15 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                             const resetShort = formatResetShort(w.resetAt);
                             const barColor =
                               w.percentUsed >= 85
-                                ? "bg-rose-500"
+                                ? "bg-err"
                                 : w.percentUsed >= 60
-                                  ? "bg-amber-400"
+                                  ? "bg-warn"
                                   : isOpenCodeGo
-                                    ? "bg-cyan-400"
-                                    : "bg-emerald-400";
+                                    ? "bg-zinc-400"
+                                    : "bg-ok";
                             const valText =
-                              w.unit === "percent"
-                                ? `${Math.round(w.percentUsed)}%`
+                              w.unit === "percent" || w.unit === "credits"
+                                ? formatUsedPercent(w.percentUsed)
                                 : formatWindowValue(w).left;
                             return (
                               <div
@@ -859,16 +867,16 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                                 title={`${w.label}: ${formatWindowValue(w).left}${w.resetAt ? ` · ${formatResetIn(w.resetAt) || ""}` : ""}`}
                                 className="space-y-0.5"
                               >
-                                <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
-                                  <span className="text-slate-300 truncate">{w.label}</span>
-                                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-slate-300 tabular-nums shrink-0">
+                                <div className="flex items-center justify-between gap-1.5 text-meta">
+                                  <span className="text-zinc-300 truncate">{w.label}</span>
+                                  <span className="inline-flex items-center gap-1.5 font-mono text-caption text-zinc-300 tabular-nums shrink-0">
                                     <span>{valText}</span>
                                     {resetShort && (
-                                      <span className="text-slate-500">· {resetShort}</span>
+                                      <span className="text-ink-3">· {resetShort}</span>
                                     )}
                                   </span>
                                 </div>
-                                <div className="h-1 rounded-full bg-[#1b2232] overflow-hidden">
+                                <div className="h-1 rounded-full bg-elevated overflow-hidden">
                                   <div
                                     className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                                     style={{
@@ -883,16 +891,16 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                       )}
 
                       {card.note && card.windows.length === 0 && card.balances.length === 0 && (
-                        <div className="text-[10px] text-slate-400/85 truncate">{card.note}</div>
+                        <div className="text-caption text-ink-2/85 truncate">{card.note}</div>
                       )}
 
                       {hasLocalStats && (
-                        <div className="pt-1 border-t border-white/[0.05] flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[9.5px] font-mono text-slate-500 tabular-nums">
+                        <div className="pt-1 border-t border-line flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-caption font-mono text-ink-3 tabular-nums">
                           <span>{card.localUsage.messages7d} steps</span>
                           {card.localUsage.cachedRead7d > 0 && (
                             <>
                               <span>·</span>
-                              <span className="text-amber-300/80">
+                              <span className="text-ink-3">
                                 {Math.round(card.localUsage.cacheHitPct)}% cache
                               </span>
                             </>
@@ -900,7 +908,7 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                           {card.localUsage.cost7d > 0 && (
                             <>
                               <span>·</span>
-                              <span className="text-emerald-300/85">
+                              <span className="text-ink-3">
                                 ${card.localUsage.cost7d.toFixed(2)}
                               </span>
                             </>
@@ -917,14 +925,14 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                           {card.balances.map((b) => (
                             <div
                               key={b.label}
-                              className="flex-1 min-w-[110px] px-2.5 py-2 rounded-xl bg-[#0c0f16] border border-[#1d2433] flex items-center justify-between gap-2"
+                              className="flex-1 min-w-[110px] px-2.5 py-2 rounded-xl bg-canvas border border-line flex items-center justify-between gap-2"
                             >
-                              <span className="text-[10.5px] text-slate-400 truncate">
+                              <span className="text-meta text-ink-2 truncate">
                                 {b.label}
                               </span>
                               <span
                                 className={`font-mono text-[12.5px] font-semibold tabular-nums ${
-                                  isLocal ? "text-emerald-300" : "text-slate-100"
+                                  isLocal ? "text-ink-2" : "text-zinc-100"
                                 }`}
                               >
                                 {b.formatted}
@@ -942,21 +950,21 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                             const resetStr = formatResetIn(w.resetAt);
                             const barColor =
                               w.percentUsed >= 85
-                                ? "bg-rose-500"
+                                ? "bg-err"
                                 : w.percentUsed >= 60
-                                  ? "bg-amber-400"
+                                  ? "bg-warn"
                                   : isOpenCodeGo
-                                    ? "bg-cyan-400"
-                                    : "bg-emerald-400";
+                                    ? "bg-zinc-400"
+                                    : "bg-ok";
                             return (
                               <div key={w.label} className="space-y-1">
                                 <div className="flex items-center justify-between text-[11.5px]">
-                                  <span className="text-slate-200 font-medium">{w.label}</span>
-                                  <span className="font-mono text-slate-100 tabular-nums">
+                                  <span className="text-zinc-200 font-medium">{w.label}</span>
+                                  <span className="font-mono text-zinc-100 tabular-nums">
                                     {vals.left}
                                   </span>
                                 </div>
-                                <div className="h-2 rounded-full bg-[#1b2232] overflow-hidden">
+                                <div className="h-2 rounded-full bg-elevated overflow-hidden">
                                   <div
                                     className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                                     style={{
@@ -964,13 +972,13 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                                     }}
                                   />
                                 </div>
-                                <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 tabular-nums">
+                                <div className="flex items-center justify-between text-caption font-mono text-ink-3 tabular-nums">
                                   <span>
-                                    {Math.round(w.percentUsed)}% used
+                                    {formatUsedPercent(w.percentUsed)} used
                                     {vals.right ? ` · ${vals.right}` : ""}
                                   </span>
                                   {resetStr && (
-                                    <span className="inline-flex items-center gap-0.5 text-slate-400">
+                                    <span className="inline-flex items-center gap-0.5 text-ink-2">
                                       <Clock className="w-2.5 h-2.5" />
                                       {resetStr}
                                     </span>
@@ -984,38 +992,38 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
 
                       {/* Note */}
                       {card.note && (
-                        <div className="text-[10.5px] text-slate-400/90 leading-snug">
+                        <div className="text-meta text-ink-2/90 leading-snug">
                           {card.note}
                         </div>
                       )}
 
                       {/* Always-visible 2x2 detailed local telemetry grid on L */}
-                      <div className="pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-1.5 text-[10px] font-mono tabular-nums">
-                        <div className="px-2.5 py-1.5 rounded-lg bg-[#0b0e15] border border-white/[0.05]">
-                          <div className="text-[9px] text-slate-500 uppercase">Steps (24h / 7d)</div>
-                          <div className="text-slate-200 mt-0.5">
+                      <div className="pt-2 border-t border-line grid grid-cols-2 gap-1.5 text-caption font-mono tabular-nums">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-canvas border border-line">
+                          <div className="text-meta text-ink-3 ">Steps (24h / 7d)</div>
+                          <div className="text-zinc-200 mt-0.5">
                             {card.localUsage.messages24h} / {card.localUsage.messages7d}
                           </div>
                         </div>
-                        <div className="px-2.5 py-1.5 rounded-lg bg-[#0b0e15] border border-white/[0.05]">
-                          <div className="text-[9px] text-slate-500 uppercase">Spend (24h / 7d)</div>
-                          <div className="text-emerald-300 mt-0.5">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-canvas border border-line">
+                          <div className="text-meta text-ink-3 ">Spend (24h / 7d)</div>
+                          <div className="text-ink-2 mt-0.5">
                             ${card.localUsage.cost24h.toFixed(3)} / ${card.localUsage.cost7d.toFixed(3)}
                           </div>
                         </div>
-                        <div className="px-2.5 py-1.5 rounded-lg bg-[#0b0e15] border border-white/[0.05]">
-                          <div className="text-[9px] text-slate-500 uppercase">Fresh / Cached In</div>
-                          <div className="text-slate-200 mt-0.5">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-canvas border border-line">
+                          <div className="text-meta text-ink-3 ">Fresh / Cached In</div>
+                          <div className="text-zinc-200 mt-0.5">
                             ↑{formatCompact(card.localUsage.freshInput7d)} ·{" "}
-                            <span className="text-amber-300">
+                            <span className="text-ink-2">
                               {formatCompact(card.localUsage.cachedRead7d)} (
                               {Math.round(card.localUsage.cacheHitPct)}%)
                             </span>
                           </div>
                         </div>
-                        <div className="px-2.5 py-1.5 rounded-lg bg-[#0b0e15] border border-white/[0.05]">
-                          <div className="text-[9px] text-slate-500 uppercase">Output + Think</div>
-                          <div className="text-slate-200 mt-0.5">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-canvas border border-line">
+                          <div className="text-meta text-ink-3 ">Output + Think</div>
+                          <div className="text-zinc-200 mt-0.5">
                             ↓{formatCompact(card.localUsage.output7d)}
                             {card.localUsage.reasoning7d > 0
                               ? ` (+${formatCompact(card.localUsage.reasoning7d)})`
@@ -1046,10 +1054,10 @@ export const QuotasPanel: React.FC<QuotasPanelProps> = ({
                   <span
                     className={`h-[2.5px] w-8 rounded-full transition-all ${
                       resizingId === card.providerId
-                        ? "bg-cyan-400 w-12"
+                        ? "bg-zinc-400 w-12"
                         : customHeight
-                          ? "bg-cyan-400/50 group-hover/resize:bg-cyan-400 group-hover/resize:w-12"
-                          : "bg-white/[0.06] opacity-0 group-hover:opacity-100 group-hover/resize:bg-cyan-400/80 group-hover/resize:w-12"
+                          ? "bg-zinc-400/50 group-hover/resize:bg-zinc-400 group-hover/resize:w-12"
+                          : "bg-white/[0.06] opacity-0 group-hover:opacity-100 group-hover/resize:bg-zinc-400/80 group-hover/resize:w-12"
                     }`}
                   />
                 </div>

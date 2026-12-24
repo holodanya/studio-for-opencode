@@ -347,6 +347,10 @@ export function getStudioApi(machine: MachineTarget = "local") {
           file ? `&file=${encodeURIComponent(file)}` : ""
         }`
       ),
+    loginCommandCode: () =>
+      reqJson<{ ok: boolean }>(`${base}/commandcode/login`, { method: "POST", timeoutMs: 260000 }),
+    syncCommandCode: () =>
+      reqJson<{ count: number }>(`${base}/commandcode/sync`, { method: "POST" }),
     syncLocalProviders: () =>
       reqJson<{
         lmstudio: { online: boolean; models: string[]; loaded: string[]; note?: string };
@@ -823,11 +827,23 @@ export function getOcApi(machine: MachineTarget = "local") {
         `${base}/question/${encodeURIComponent(requestId)}/reject${dirQuery(directory)}`,
         { method: "POST" }
       ),
-    listProviders: (directory?: string) =>
-      reqJson<OcProviderCatalog>(`${base}/provider${dirQuery(directory)}`, {
+    listProviders: async (directory?: string) => {
+      const catalog = await reqJson<OcProviderCatalog>(`${base}/provider${dirQuery(directory)}`, {
         // First-run OpenCode catalog bootstrap (models.dev download) can take 10-40s on clean PCs
         timeoutMs: 60_000,
-      }),
+      });
+      // OpenCode marks a configured proxy URL as connected even before authentication.
+      const command = catalog.all.find(p => p.id === "commandcode") as
+        (OcProviderCatalog["all"][number] & { key?: string; options?: { apiKey?: string } }) | undefined;
+      if (command) {
+        if (!command.key && !command.options?.apiKey && command.source === "config") {
+          catalog.connected = catalog.connected.filter(id => id !== command.id);
+        }
+        delete command.key;
+        if (command.options) delete command.options.apiKey;
+      }
+      return catalog;
+    },
     listProviderAuthMethods: (directory?: string) =>
       reqJson<Record<string, ProviderAuthMethod[]>>(
         `${base}/provider/auth${dirQuery(directory)}`,

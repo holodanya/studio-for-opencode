@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ export interface QuotaWindow {
   remaining: number | null;
   /** 0..100 */
   percentUsed: number;
-  unit: "percent" | "tokens" | "images" | "usd";
+  unit: "percent" | "tokens" | "images" | "usd" | "credits";
   resetAt: string | null;
 }
 
@@ -659,6 +660,28 @@ async function collectLocalSessionUsage(
 
 // === Per-provider live quota probes ===
 
+export function parseCommandCodeQuota(data: Record<string, unknown> | null) {
+  const limits = data?.windowLimits as Record<string, { used?: number; cap?: number; resetAt?: number }> | undefined;
+  const credits = data?.credits as Record<string, number> | undefined;
+  const windows: QuotaWindow[] = [];
+  const balances: QuotaBalance[] = [];
+  for (const [key, label] of [["fiveHour", "5h Rolling"], ["weekly", "Weekly Limit"]]) {
+    const { used, cap, resetAt } = limits?.[key] ?? {};
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0 ||
+        typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0) continue;
+    windows.push({
+      label, used, limit: cap, remaining: Math.max(0, cap - used),
+      percentUsed: Math.min(100, used / cap * 100), unit: "credits", resetAt: toIso(resetAt),
+    });
+  }
+  for (const [key, label] of [["monthlyCredits", "Monthly credits left"], ["purchasedCredits", "PAYG"], ["freeCredits", "Free"]]) {
+    const amount = credits?.[key];
+    if (typeof amount !== "number" || !Number.isFinite(amount) || (amount === 0 && key !== "monthlyCredits")) continue;
+    balances.push({ label, amount, currency: "credits", formatted: String(Number(amount.toFixed(4))) });
+  }
+  return { windows, balances };
+}
+
 async function probeProvider(
   providerId: string,
   providerMeta: { name?: string; models?: Record<string, unknown> } | undefined,
@@ -755,6 +778,34 @@ async function probeProvider(
         localUsage,
       };
     }
+  }
+
+  const commandKey = auth?.key || process.env.CMD_API_KEY;
+  if (providerId === "commandcode" && commandKey) {
+    // Same account endpoints as cmdc /usage. Keep plan credits distinct from USD.
+    const options = {
+      headers: {
+        Authorization: `Bearer ${commandKey}`,
+        "CommandCode-Session-Id": randomUUID(),
+        "User-Agent": "studio-for-opencode/1.0",
+        Accept: "application/json",
+      },
+      redirect: "error" as const,
+    };
+    const [usage, subscription] = await Promise.all([
+      fetchJsonWithTimeout("https://api.commandcode.ai/v1/billing/credits", options),
+      fetchJsonWithTimeout("https://api.commandcode.ai/v1/billing/subscriptions", options),
+    ]);
+    const { windows, balances } = parseCommandCodeQuota(usage.ok ? usage.data : null);
+    const planId = (subscription.data?.data as { planId?: unknown } | undefined)?.planId;
+    const plan = subscription.ok && typeof planId === "string"
+      ? planId.replace(/^individual-/, "").toUpperCase() : null;
+    const live = windows.length > 0 || balances.length > 0;
+    return {
+      providerId, name, machineName, connected: true, authType: "api", plan,
+      status: live ? "live" : "local_only", billingUrl, windows, balances, localUsage,
+      note: live ? null : "Command Code limits unavailable · local usage only",
+    };
   }
 
   if (providerId === "nano-gpt" && auth?.key) {
@@ -996,9 +1047,11 @@ export async function collectQuotas(
   const metaById = new Map(allProviders.map((p) => [p.id, p]));
 
   // Include all connected providers plus any present in authMap
-  const providerIds = Array.from(new Set([...connected, ...Object.keys(authMap)]));
+  const providerIds = Array.from(new Set([...connected, ...Object.keys(authMap)]))
+    // The local Command Code endpoint alone does not grant API access.
+    .filter(id => id !== "commandcode" || authMap.commandcode?.key || process.env.CMD_API_KEY);
 
-  const PRIORITY = ["openai", "opencode-go", "nano-gpt", "venice", "openrouter", "deepseek", "google", "anthropic", "lmstudio", "opencode"];
+  const PRIORITY = ["openai", "opencode-go", "commandcode", "nano-gpt", "venice", "openrouter", "deepseek", "google", "anthropic", "lmstudio", "opencode"];
   providerIds.sort((a, b) => {
     const ai = PRIORITY.indexOf(a);
     const bi = PRIORITY.indexOf(b);

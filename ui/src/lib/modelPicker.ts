@@ -8,6 +8,7 @@ export const LOCAL_PROVIDER_IDS = new Set(["lmstudio", "local-vulkan"]);
 
 export const FEATURED_PROVIDER_ORDER = [
   "opencode-go",
+  "commandcode",
   "lmstudio",
   "local-vulkan",
   "opencode",
@@ -25,6 +26,7 @@ export const FEATURED_PROVIDER_ORDER = [
 export const CATALOG_FILTER_CHIPS: Array<{ id: string; label: string }> = [
   { id: "all", label: "Top" },
   { id: "opencode-go", label: "OpenCode Go" },
+  { id: "commandcode", label: "Command Code" },
   { id: "local", label: "Local" },
   { id: "opencode", label: "Free" },
   { id: "nano-gpt", label: "NanoGPT" },
@@ -40,6 +42,7 @@ export const CATALOG_FILTER_CHIPS: Array<{ id: string; label: string }> = [
 
 const SHORT_PROVIDER_LABELS: Record<string, string> = {
   "opencode-go": "Go",
+  commandcode: "Command Code",
   opencode: "Free",
   lmstudio: "LM Studio",
   "local-vulkan": "Vulkan",

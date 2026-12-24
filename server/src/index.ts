@@ -1,3 +1,5 @@
+import { commandPrefix, configureCommandCode, loginCommandCode } from "./commandCode.js";
+import { proxyCommandCode } from "./commandCodeProxy.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http, { IncomingMessage, ServerResponse } from "node:http";
@@ -305,6 +307,15 @@ export function createStudioRequestHandler(
     const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
     const pathname = url.pathname;
 
+    if (pathname.startsWith(commandPrefix + "/")) {
+      if (!["127.0.0.1", "::1"].includes((clientIp || "").replace(/^::ffff:/, ""))) {
+        sendJson(res, 403, { error: "Command Code proxy is loopback-only" });
+        return;
+      }
+      await proxyCommandCode(req, res, pathname.slice(commandPrefix.length));
+      return;
+    }
+
     // Localhost-only LM Studio Jinja compatibility proxy for local OpenCode engine
     // (merges multiple system messages into index 0 so Qwen3/3.8/Gemma never throw 500)
     if (pathname.startsWith("/api/lms-compat/v1")) {
@@ -450,6 +461,20 @@ export function createStudioRequestHandler(
           } finally {
             clearTimeout(timer);
           }
+          return;
+        }
+
+        if (req.method === "POST" && pathname === "/api/studio/commandcode/login") {
+          await loginCommandCode(engine.engineUrl);
+          reload.request("commandcode-login");
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+
+        if (req.method === "POST" && pathname === "/api/studio/commandcode/sync") {
+          const count = await configureCommandCode(cfg, true);
+          reload.request("commandcode-models");
+          sendJson(res, 200, { count });
           return;
         }
 
@@ -790,7 +815,7 @@ export function createStudioRequestHandler(
           return;
         }
 
-        // === Memory Explorer (strictly via memory-store MCP — never direct SQLite writes) ===
+        // === Memory Explorer (strictly via the configured memory MCP — never direct SQLite writes) ===
         if (pathname === "/api/studio/memory/health" && req.method === "GET") {
           const health = await getMemoryHealth(cfg);
           sendJson(res, 200, health);
@@ -1686,12 +1711,15 @@ async function main(): Promise<void> {
   const cfg = loadStudioConfig();
   const engine = new EngineManager(cfg);
 
-  // Sync local LM Studio / Bridge AI models into config before engine boot
+  // Sync local LM Studio models into config before engine boot
   await syncLocalProvidersIntoConfig(cfg, { force: true }).catch(() => {});
   configureGoPool(cfg.stateDir);
   ensureGoPoolSeeded();
   const initialPool = getGoPoolStatus();
   syncGoPoolPluginRegistration(cfg, initialPool.enabled && initialPool.keys.length > 0);
+  await configureCommandCode(cfg).catch(() => {
+    console.warn("[Studio] Command Code integration unavailable for this configuration");
+  });
   await engine.start();
 
   const logLine = createEngineEventLogger(cfg);
