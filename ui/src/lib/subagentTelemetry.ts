@@ -128,9 +128,9 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       id: "explore",
       label: "Explore",
       icon: "search",
-      badgeClass: "bg-cyan-500/12 text-cyan-300 border-cyan-400/25",
-      dotClass: "bg-cyan-400",
-      accentBorderClass: "border-cyan-500/25",
+      badgeClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ink-3",
+      accentBorderClass: "border-line-medium",
     };
   }
   if (t === "researcher" || t === "research") {
@@ -138,9 +138,9 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       id: "researcher",
       label: "Research",
       icon: "globe",
-      badgeClass: "bg-sky-500/12 text-sky-300 border-sky-400/25",
-      dotClass: "bg-sky-400",
-      accentBorderClass: "border-sky-500/25",
+      badgeClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ink-3",
+      accentBorderClass: "border-line-medium",
     };
   }
   if (t === "coder") {
@@ -148,9 +148,9 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       id: "coder",
       label: "Coder",
       icon: "code",
-      badgeClass: "bg-emerald-500/12 text-emerald-300 border-emerald-400/25",
-      dotClass: "bg-emerald-400",
-      accentBorderClass: "border-emerald-500/25",
+      badgeClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ink-3",
+      accentBorderClass: "border-line-medium",
     };
   }
   if (t === "senior-coder") {
@@ -158,19 +158,9 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       id: "senior-coder",
       label: "Senior Coder",
       icon: "code",
-      badgeClass: "bg-cyan-500/12 text-cyan-300 border-cyan-400/25",
-      dotClass: "bg-cyan-400",
-      accentBorderClass: "border-cyan-500/25",
-    };
-  }
-  if (t === "local-coder") {
-    return {
-      id: "local-coder",
-      label: "Nano Coder",
-      icon: "zap",
-      badgeClass: "bg-teal-500/12 text-teal-300 border-teal-400/25",
-      dotClass: "bg-teal-400",
-      accentBorderClass: "border-teal-500/25",
+      badgeClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ink-3",
+      accentBorderClass: "border-line-medium",
     };
   }
   if (t === "architect") {
@@ -178,9 +168,9 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       id: "architect",
       label: "Architect",
       icon: "brain",
-      badgeClass: "bg-violet-500/12 text-violet-300 border-violet-400/25",
-      dotClass: "bg-violet-400",
-      accentBorderClass: "border-violet-500/25",
+      badgeClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ink-3",
+      accentBorderClass: "border-line-medium",
     };
   }
   if (t === "reviewer") {
@@ -188,9 +178,9 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       id: "reviewer",
       label: "Reviewer",
       icon: "shield",
-      badgeClass: "bg-amber-500/12 text-amber-300 border-amber-400/25",
-      dotClass: "bg-amber-400",
-      accentBorderClass: "border-amber-500/25",
+      badgeClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ink-3",
+      accentBorderClass: "border-line-medium",
     };
   }
   if (t === "tester") {
@@ -198,18 +188,18 @@ export function getSubagentRoleVisual(rawType?: string): SubagentRoleVisual {
       id: "tester",
       label: "Tester",
       icon: "flask",
-      badgeClass: "bg-indigo-500/12 text-indigo-300 border-indigo-400/25",
-      dotClass: "bg-indigo-400",
-      accentBorderClass: "border-indigo-500/25",
+      badgeClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ink-3",
+      accentBorderClass: "border-line-medium",
     };
   }
   return {
     id: t || "general",
     label: t ? t.charAt(0).toUpperCase() + t.slice(1) : "Subagent",
     icon: "bot",
-    badgeClass: "bg-slate-500/15 text-slate-300 border-slate-400/25",
-    dotClass: "bg-slate-400",
-    accentBorderClass: "border-white/[0.08]",
+    badgeClass: "text-ink-2 border-line-medium",
+    dotClass: "bg-ink-3",
+    accentBorderClass: "border-line",
   };
 }
 
@@ -227,63 +217,63 @@ export function getQuotaTierBadge(providerID?: string | null): QuotaTierBadge | 
     return {
       label: "NanoGPT Pro",
       shortLabel: "NanoGPT",
-      pillClass: "bg-teal-500/10 text-teal-300/90 border-teal-400/25",
-      dotClass: "bg-teal-400",
+      pillClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-zinc-400",
     };
   }
   if (p === "opencode-go") {
     return {
       label: "OpenCode Go",
       shortLabel: "Go",
-      pillClass: "bg-cyan-500/12 text-cyan-300 border-cyan-400/30",
-      dotClass: "bg-cyan-400",
+      pillClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-zinc-400",
     };
   }
   if (p === "opencode") {
     return {
       label: "OpenCode Free",
       shortLabel: "Free",
-      pillClass: "bg-emerald-500/10 text-emerald-300/90 border-emerald-400/25",
-      dotClass: "bg-emerald-400",
+      pillClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-ok",
     };
   }
   if (p === "lmstudio") {
     return {
       label: "Local GPU",
       shortLabel: "Local",
-      pillClass: "bg-sky-500/10 text-sky-300/90 border-sky-400/25",
-      dotClass: "bg-sky-400",
+      pillClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-zinc-400",
     };
   }
   if (p === "openai") {
     return {
       label: "OpenAI Plus",
       shortLabel: "OpenAI",
-      pillClass: "bg-amber-500/10 text-amber-300/90 border-amber-400/25",
-      dotClass: "bg-amber-400",
+      pillClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-warn",
     };
   }
   if (p === "google") {
     return {
       label: "Gemini API",
       shortLabel: "Gemini",
-      pillClass: "bg-indigo-500/10 text-indigo-300/90 border-indigo-400/25",
-      dotClass: "bg-indigo-400",
+      pillClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-zinc-400",
     };
   }
   if (p === "venice") {
     return {
       label: "Venice",
       shortLabel: "Venice",
-      pillClass: "bg-violet-500/10 text-violet-300/90 border-violet-400/25",
-      dotClass: "bg-violet-400",
+      pillClass: "text-ink-2 border-line-medium",
+      dotClass: "bg-zinc-400",
     };
   }
   return {
     label: p,
     shortLabel: p,
-    pillClass: "bg-white/[0.05] text-slate-300 border-white/[0.1]",
-    dotClass: "bg-slate-400",
+    pillClass: "text-ink-2 border-line-medium",
+    dotClass: "bg-zinc-400",
   };
 }
 
@@ -853,7 +843,7 @@ export function getBackgroundNoticesFromBundle(bundle: OcMessageBundle): Backgro
   return notices;
 }
 
-/** Latest terminal (completed/error) notice per child session id. */
+/** A late Studio cancellation must not overwrite an already delivered report. */
 export function collectBackgroundTaskResults(
   messages: OcMessageBundle[]
 ): Record<string, BackgroundTaskNotice> {
@@ -862,11 +852,44 @@ export function collectBackgroundTaskResults(
     const notices = getBackgroundNoticesFromBundle(bundle);
     if (!notices) continue;
     for (const n of notices) {
-      if (n.state === "running") continue;
+      if (n.state === "running" || out[n.taskId]?.state === "completed") continue;
       out[n.taskId] = n;
     }
   }
   return out;
+}
+
+/** Recover missing or truncated notices without replacing newer streamed messages. */
+export function mergeBackgroundNotices(
+  current: OcMessageBundle[],
+  history: OcMessageBundle[],
+  parentId: string,
+  childIds: ReadonlySet<string>
+): OcMessageBundle[] {
+  const known = collectBackgroundTaskResults(current);
+  let next = current;
+  for (const bundle of history) {
+    if (bundle.info.sessionID !== parentId) continue;
+    const notices = getBackgroundNoticesFromBundle(bundle);
+    if (!notices) continue;
+    const missing = notices.some((n) => {
+      if (!childIds.has(n.taskId) || n.state === "running") return false;
+      const previous = known[n.taskId];
+      return !previous || (n.state === "completed" && previous.state !== "completed");
+    });
+    if (!missing) continue;
+    if (next === current) next = current.slice();
+    const index = next.findIndex((m) => m.info.id === bundle.info.id);
+    if (index >= 0) next[index] = bundle;
+    else {
+      const after = next.findIndex((m) => m.info.time.created > bundle.info.time.created);
+      next.splice(after < 0 ? next.length : after, 0, bundle);
+    }
+    for (const n of notices) {
+      if (n.state !== "running" && known[n.taskId]?.state !== "completed") known[n.taskId] = n;
+    }
+  }
+  return next;
 }
 
 /**
@@ -876,7 +899,7 @@ export function collectBackgroundTaskResults(
  */
 export function resolveBackgroundTaskParts(
   parts: OcToolPart[],
-  results: Record<string, BackgroundTaskNotice>,
+  results: Record<string, BackgroundTaskNotice> = {},
   now: number = Date.now()
 ): { parts: OcToolPart[]; backgroundRunning: number } {
   let backgroundRunning = 0;
@@ -987,6 +1010,16 @@ export interface BackgroundCancelNotice {
   model?: { providerID: string; modelID: string };
   variant?: string;
   text: string;
+}
+
+/** A Stop click or watchdog can race a result missing from the local SSE stream. */
+export async function confirmBackgroundCancel(
+  notice: BackgroundCancelNotice,
+  childId: string,
+  loadParent: (id: string) => Promise<OcMessageBundle[]>
+): Promise<boolean> {
+  const history = await loadParent(notice.parentSessionId);
+  return !collectBackgroundTaskResults(history)[childId];
 }
 
 /**

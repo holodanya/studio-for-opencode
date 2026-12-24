@@ -63,7 +63,7 @@ export function nextWatchdogMode(current: WatchdogMode): WatchdogMode {
 
 function isCoderRole(subagentType: string): boolean {
   const t = String(subagentType || "").trim().toLowerCase();
-  return t === "coder" || t === "senior-coder" || t === "local-coder";
+  return t === "coder" || t === "senior-coder";
 }
 
 function isShellToolName(name: string): boolean {

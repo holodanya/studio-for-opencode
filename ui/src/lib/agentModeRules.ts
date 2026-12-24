@@ -15,7 +15,7 @@ export const PLAN_DISABLED_TOOLS: Record<string, boolean> = {
  * OpenCode's `task` tool propagates parent message `tools: { foo: false }` overrides
  * into EVERY spawned child subagent's `session.permission` as `deny` rules!
  * Therefore, we MUST NOT pass `tools: { edit: false, bash: false }` on `orchestrator`
- * turns — otherwise every `coder`, `local-coder`, `tester`, and `general` subagent
+ * turns — otherwise every `coder`, `tester`, and `general` subagent
  * spawned by `orchestrator` becomes read-only!
  *
  * Instead, `orchestrator`'s own `edit`/`write`/`bash` restrictions are enforced solely

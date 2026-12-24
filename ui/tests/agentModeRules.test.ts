@@ -7,7 +7,7 @@ import {
 
 test("getAgentPromptToolsOverride does NOT inject tools:false on orchestrator (prevents OpenCode from leaking deny rules to child coder/tester subagents)", () => {
   // CRITICAL: orchestrator relies on its own agent config permissions so spawned
-  // coder / local-coder / tester / general subagents keep full edit & bash access!
+  // coder / tester / general subagents keep full edit & bash access!
   assert.equal(getAgentPromptToolsOverride("orchestrator"), undefined);
   assert.equal(getAgentPromptToolsOverride("build"), undefined);
   assert.equal(getAgentPromptToolsOverride(undefined), undefined);

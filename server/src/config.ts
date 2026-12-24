@@ -152,6 +152,21 @@ export function sanitizePluginList(
   return out;
 }
 
+export function subagentModelsPath(stateDir: string): string {
+  return path.join(stateDir, "subagent-models.json");
+}
+
+const SUBAGENT_ROLE_IDS = new Set([
+  "explore",
+  "researcher",
+  "coder",
+  "senior-coder",
+  "architect",
+  "reviewer",
+  "tester",
+  "general",
+]);
+
 export function preparePortableOpencodeConfig(rootDir: string, stateDir: string): string {
   const templatePath = path.join(rootDir, "config", "opencode.portable.json");
   const runtimePath = path.join(stateDir, "opencode.runtime.json");
@@ -163,6 +178,34 @@ export function preparePortableOpencodeConfig(rootDir: string, stateDir: string)
   });
   const existing = readJsonSafe<Record<string, unknown>>(runtimePath, {});
   const merged: Record<string, unknown> = { ...base, ...existing };
+
+  // Re-apply saved per-role model overrides into the regenerated runtime config.
+  const overrides = readJsonSafe<Record<string, string>>(subagentModelsPath(stateDir), {});
+  const existingAgents =
+    merged.agent && typeof merged.agent === "object"
+      ? (merged.agent as Record<string, unknown>)
+      : null;
+  const agents: Record<string, unknown> = existingAgents ? { ...existingAgents } : {};
+  if (overrides && typeof overrides === "object") {
+    for (const [id, model] of Object.entries(overrides)) {
+      if (!SUBAGENT_ROLE_IDS.has(id)) continue;
+      if (typeof model !== "string" || !model.includes("/")) continue;
+      const prev =
+        agents[id] && typeof agents[id] === "object"
+          ? (agents[id] as Record<string, unknown>)
+          : {};
+      const next: Record<string, unknown> = {
+        ...prev,
+        mode: typeof prev.mode === "string" && prev.mode ? prev.mode : "subagent",
+        model,
+      };
+      if (prev.model !== model) delete next.variant;
+      agents[id] = next;
+    }
+  }
+  if (existingAgents || Object.keys(agents).length > 0) {
+    merged.agent = agents;
+  }
 
   // Always re-resolve portable instruction path relative to current unzipped location.
   // Keep plugin list empty unless a valid active plugin is actually configured so
@@ -243,7 +286,7 @@ export function loadStudioConfig(): StudioConfig {
 
   const queueDir =
     process.env.STUDIO_QUEUE_DIR ||
-    (portable ? "" : path.join(home, "AI", "_queue"));
+    (portable ? "" : path.join(stateDir, "queue"));
 
   const engineBin =
     process.env.OPENCODE_BIN ||

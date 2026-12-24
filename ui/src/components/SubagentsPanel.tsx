@@ -1,3 +1,5 @@
+import { getStudioApi } from "../lib/api";
+import { changedAssignments, subagentProviders } from "../lib/subagentProviders";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bot,
@@ -6,29 +8,26 @@ import {
   Code2,
   FlaskConical,
   Globe,
-  Layers,
   Loader2,
   RefreshCw,
   Search,
   ShieldCheck,
-  Sparkles,
+  ChevronRight,
   Zap,
 } from "lucide-react";
 import type {
   OcProviderCatalog,
-  SubagentPresetId,
+  MachineTarget,
   SubagentRoleConfig,
   SubagentsConfigResponse,
 } from "../lib/types";
-import { getQuotaTierBadge, getSubagentRoleVisual } from "../lib/subagentTelemetry";
+import { getSubagentRoleVisual } from "../lib/subagentTelemetry";
 
 interface SubagentsPanelProps {
   catalog: OcProviderCatalog | null;
-  onLoadConfig: () => Promise<SubagentsConfigResponse>;
-  onSaveConfig: (payload: {
-    preset?: SubagentPresetId;
-    updates?: Array<{ id: string; model?: string; steps?: number }>;
-  }) => Promise<SubagentsConfigResponse & { ok: boolean }>;
+  machine: MachineTarget;
+  machineLabel: string;
+  onRefreshProviders: () => Promise<void>;
   onReloadAgents?: () => Promise<void>;
 }
 
@@ -65,329 +64,202 @@ function RoleGlyph({ id }: { id: string }) {
 }
 
 export const SubagentsPanel: React.FC<SubagentsPanelProps> = ({
-  catalog,
-  onLoadConfig,
-  onSaveConfig,
-  onReloadAgents,
+  catalog, machine, machineLabel, onRefreshProviders, onReloadAgents,
 }) => {
   const [config, setConfig] = useState<SubagentsConfigResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
-  const [draftModels, setDraftModels] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<string[]>([]);
+  const [targets, setTargets] = useState<string[]>([]);
+  const [provider, setProvider] = useState("");
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  const providers = useMemo(() => subagentProviders(catalog), [catalog]);
+  const models = useMemo(() => new Map(providers.flatMap(p =>
+    p.models.map(m => [m.key, { ...m, provider: p.name }] as const)
+  )), [providers]);
+  const roles = config?.roles ?? [];
+  const changes = changedAssignments(roles, draft);
+  const unavailable = changes.some(c => !models.has(c.model));
+  const current = (r: SubagentRoleConfig) => draft[r.id] || r.model;
+  const preset = config?.presets.find(p => roles.every(r => p.models[r.id] === current(r)));
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    setBusy(true);
+    setError("");
     try {
-      const res = await onLoadConfig();
-      setConfig(res);
-      const drafts: Record<string, string> = {};
-      for (const r of res.roles) drafts[r.id] = r.model;
-      setDraftModels(drafts);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load subagents config");
+      setConfig(await getStudioApi(machine).getSubagentsConfig());
+    } catch (e) {
+      setError(String(e));
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
-  }, [onLoadConfig]);
+  }, [machine]);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const modelGroups = useMemo(() => {
-    const recommended: Array<{ value: string; label: string }> = [
-      { value: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash 1017 (OpenCode Go · 50x Cache · Default Coder)" },
-      { value: "opencode-go/deepseek-v4-pro", label: "DeepSeek V4 Pro (OpenCode Go · 30x Cache · Senior Coder / Architect)" },
-      { value: "opencode-go/claude-haiku-5-5", label: "Claude Haiku 5.5 (OpenCode Go · Fast Coder Alt)" },
-      { value: "opencode-go/gpt-6-luna", label: "GPT-6 Luna (OpenCode Go · Fast Coder Alt)" },
-      { value: "opencode-go/mimo-v2.6-pro", label: "MiMo-V2.6-Pro (OpenCode Go · Legacy)" },
-      { value: "opencode-go/qwen4-max", label: "Qwen 4 Max (OpenCode Go · priciest Go quota)" },
-      { value: "opencode-go/glm-5.3", label: "GLM-5.3 (OpenCode Go · Independent Review)" },
-      { value: "opencode-go/glm-5.3-flash", label: "GLM-5.3 Flash (OpenCode Go · Fast Research)" },
-      { value: "opencode-go/minimax-m3", label: "MiniMax M3 (OpenCode Go · Large Pool)" },
-      { value: "opencode-go/minimax-m3.1-flash", label: "MiniMax M3.1 Flash (OpenCode Go · Fast Verify)" },
-      { value: "opencode-go/qwen3.8-flash", label: "Qwen 3.8 Flash (OpenCode Go · Fast Edits)" },
-      { value: "opencode-go/kimi-k3.1-pro", label: "Kimi K3.1 Pro (OpenCode Go · Deep Reasoning)" },
-      { value: "venice/qwen-3-8-flash", label: "Qwen 3.8 Flash (Venice · Pay-as-you-go)" },
-      { value: "venice/deepseek-v4-1-flash-1017", label: "DeepSeek V4.1 Flash 1017 (Venice · Pay-as-you-go)" },
-      { value: "venice/qwen-4-max", label: "Qwen 4 Max (Venice · Pay-as-you-go)" },
-      { value: "venice/z-ai-glm-5-3", label: "GLM-5.3 (Venice · Pay-as-you-go)" },
-      { value: "nano-gpt/deepseek/deepseek-v4-pro-0813", label: "DeepSeek V4 Pro (NanoGPT Pro · Code Gen)" },
-      { value: "opencode/deepseek-v4.1-flash-free", label: "DeepSeek V4.1 Flash Free (OpenCode · $0)" },
-      { value: "opencode/mimo-v2.6-flash-free", label: "MiMo V2.6 Flash Free (OpenCode · $0)" },
-      { value: "openai/gpt-5.4-mini", label: "GPT-5.4 Mini (OpenAI Plus)" },
-      { value: "openai/gpt-5.6-sol", label: "GPT-5.6 Sol (OpenAI Plus)" },
-    ];
-    const recSet = new Set(recommended.map((m) => m.value));
-    const extras: Array<{ value: string; label: string }> = [];
-
-    if (catalog) {
-      const connected = new Set(catalog.connected || []);
-      for (const prov of catalog.all || []) {
-        if (!connected.has(prov.id) && prov.id !== "opencode" && prov.id !== "lmstudio") continue;
-        for (const m of Object.values(prov.models || {})) {
-          const val = `${prov.id}/${m.id}`;
-          if (recSet.has(val)) continue;
-          // Keep dropdown responsive: include connected openai/opencode/lmstudio/google + top nano-gpt
-          if (
-            prov.id !== "nano-gpt" ||
-            /deepseek-v4|kimi-k2\.7|kimi-k3|qwen3-coder|glm-5\.3|minimax-m3/i.test(m.id)
-          ) {
-            extras.push({
-              value: val,
-              label: `${m.name || m.id} (${prov.name || prov.id})`,
-            });
-          }
-        }
-      }
-    }
-    return { recommended, extras };
-  }, [catalog]);
-
-  const hasDirtyChanges = useMemo(() => {
-    if (!config) return false;
-    return config.roles.some((r) => draftModels[r.id] && draftModels[r.id] !== r.model);
-  }, [config, draftModels]);
-
-  const handleApplyPreset = async (presetId: SubagentPresetId) => {
-    setSaving(true);
-    setError(null);
-    setSavedMsg(null);
+  async function save() {
+    setBusy(true);
+    setError("");
     try {
-      const updated = await onSaveConfig({ preset: presetId });
+      const updated = await getStudioApi(machine).updateSubagentsConfig({ updates: changes });
       setConfig(updated);
-      const drafts: Record<string, string> = {};
-      for (const r of updated.roles) drafts[r.id] = r.model;
-      setDraftModels(drafts);
-      await onReloadAgents?.();
-      setSavedMsg("Preset applied & live-reloaded in OpenCode");
-      setTimeout(() => setSavedMsg(null), 3000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply preset");
+      setDraft({});
+      setSelected([]);
+      setSaved(true);
+      void onReloadAgents?.().catch(() => {});
+    } catch (e) {
+      setError(String(e));
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
-  };
+  }
 
-  const handleSaveCustom = async () => {
-    if (!config) return;
-    setSaving(true);
-    setError(null);
-    setSavedMsg(null);
-    try {
-      const updates = config.roles
-        .filter((r) => draftModels[r.id] && draftModels[r.id] !== r.model)
-        .map((r) => ({ id: r.id, model: draftModels[r.id] }));
-      if (updates.length === 0) return;
-      const updated = await onSaveConfig({ updates });
-      setConfig(updated);
-      await onReloadAgents?.();
-      setSavedMsg("Subagent models saved & live-reloaded");
-      setTimeout(() => setSavedMsg(null), 3000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save subagent models");
-    } finally {
-      setSaving(false);
-    }
-  };
+  function edit(next: Record<string, string>) {
+    setSaved(false);
+    setError("");
+    setDraft(next);
+  }
 
-  if (loading) {
+  function choose(ids: string[]) {
+    const first = roles.find(r => ids.includes(r.id));
+    const id = first && current(first).split("/")[0];
+    setProvider(providers.find(p => p.id === id)?.id ?? providers[0]?.id ?? "");
+    setSearch("");
+    setTargets(ids);
+  }
+
+  if (targets.length) {
+    const active = providers.find(p => p.id === provider);
+    const query = search.trim().toLowerCase();
+    const matches = active?.models.filter(m => (m.name + " " + m.id).toLowerCase().includes(query)) ?? [];
+    const editing = roles.filter(r => targets.includes(r.id));
     return (
-      <div className="flex items-center gap-2 py-8 justify-center text-[12.5px] text-slate-400">
-        <Loader2 className="w-4 h-4 animate-spin text-[#7aa2ff]" />
-        <span>Loading Orchestrator & Subagent roster…</span>
+      <div className="flex flex-col h-full gap-3" onKeyDown={e => {
+        if (e.key === "Escape") { e.preventDefault(); setTargets([]); }
+      }}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold">Choose provider and model</h3>
+            <p className="text-meta text-ink-3">{editing.map(r => r.label).join(", ")}</p>
+          </div>
+          <button className="btn-secondary" onClick={() => setTargets([])}>Back</button>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          <select aria-label="Provider" className="field flex-1 min-w-36" value={provider}
+            onChange={e => { setProvider(e.target.value); setSearch(""); }}>
+            {providers.map(p => <option key={p.id} value={p.id}>{p.name} ({p.models.length})</option>)}
+          </select>
+          <input autoFocus aria-label="Search models" className="field flex-[2] min-w-40"
+            value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by model name or ID" />
+        </div>
+        <div className="text-meta text-ink-3">{matches.length} models · Models marked as incompatible with tools are hidden</div>
+        <div key={provider + search} className="flex-1 overflow-y-auto rounded-xl border border-line divide-y divide-line">
+          {matches.length === 0 && <p className="p-4 text-ink-3 text-meta">No matching models</p>}
+          {matches.map(m => {
+            const checked = editing.every(r => current(r) === m.key);
+            return (
+              <button key={m.key} aria-pressed={checked}
+                className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-elevated aria-pressed:bg-surface cursor-pointer"
+                onClick={() => {
+                  edit({ ...draft, ...Object.fromEntries(targets.map(id => [id, m.key])) });
+                  setTargets([]);
+                  setSelected([]);
+                }}>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] text-ink">{m.name}</span>
+                  <span className="block text-caption font-mono break-all text-ink-3">{m.id}</span>
+                </span>
+                {checked && <Check className="size-4 text-ok" />}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-meta text-ink-3">Review your changes on the next screen before saving.</p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      {/* Architecture Banner */}
-      <div className="rounded-xl border border-[#5b8cff]/25 bg-gradient-to-br from-[#12192d]/80 to-[#0e121d]/90 p-3.5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-slate-100">
-              <Layers className="w-4 h-4 text-[#7aa2ff]" />
-              <span>Adaptive Parallel Orchestrator (Default Mode)</span>
-            </div>
-            <p className="text-[11.5px] text-slate-400 leading-relaxed">
-              Your main TopBar model acts as the <strong className="text-slate-200">Orchestrator</strong>:
-              trivial questions get a direct 1-turn reply, while analysis, coding, research, and reviews
-              automatically fan out to specialized parallel subagents below—protecting your primary subscription quota.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={saving}
-            title="Refresh config"
-            className="p-1.5 rounded-lg border border-white/[0.08] text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+    <div className="flex flex-col h-full gap-3">
+      <div className="flex gap-2 items-center">
+        <h3 className="text-sm font-semibold flex-1">Subagent providers <span className="text-ink-3 font-normal">· {machineLabel}</span></h3>
+        <button className="btn-ghost" title="Refresh providers and roles" aria-label="Refresh providers and roles"
+          disabled={busy || !!changes.length} onClick={() => {
+            void load();
+            void onRefreshProviders().catch(e => setError(String(e)));
+          }}><RefreshCw className={busy ? "size-4 animate-spin" : "size-4"} /></button>
+      </div>
+      {error && <p role="alert" className="text-meta text-err break-words">{error}</p>}
+      {config && <>
+        <div className="flex gap-2 items-center">
+          <span className="text-meta text-ink-3">Preset</span>
+          <select aria-label="Preset" className="field min-w-0 flex-1" disabled={busy} value={preset?.id ?? ""}
+            title={preset && [preset.tagline, preset.quotaNote].join("\n")}
+            onChange={e => {
+              const next = config.presets.find(p => p.id === e.target.value);
+              if (next) { edit(next.models); setSelected([]); }
+            }}>
+            <option disabled value="">Custom</option>
+            {config.presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center justify-between gap-2 px-2">
+          <label className="flex items-center gap-2 cursor-pointer text-meta text-ink-2">
+            <input type="checkbox" className="accent-accent" checked={selected.length === roles.length}
+              onChange={e => setSelected(e.target.checked ? roles.map(r => r.id) : [])} />
+            Select all ({roles.length})
+          </label>
+          <button className="btn-secondary" disabled={busy || !providers.length}
+            onClick={() => choose(selected.length ? selected : roles.map(r => r.id))}>
+            {selected.length ? "Change selected (" + selected.length + ")" : "Change all"}
           </button>
         </div>
-      </div>
-
-      {error && (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-2 text-[12px] text-rose-200">
-          {error}
-        </div>
-      )}
-
-      {savedMsg && (
-        <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 px-3 py-2 text-[12px] text-emerald-200 flex items-center gap-2">
-          <Check className="w-3.5 h-3.5 text-emerald-400" />
-          <span>{savedMsg}</span>
-        </div>
-      )}
-
-      {/* 1-Click Quota Presets */}
-      {config && (
-        <div className="space-y-2">
-          <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
-            Quota & Quality Presets
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {config.presets.map((preset) => {
-              const active = config.activePreset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleApplyPreset(preset.id)}
-                  className={`text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
-                    active
-                      ? "border-[#5b8cff]/55 bg-[#151e34] shadow-[0_0_16px_rgba(91,140,255,0.12)]"
-                      : "border-white/[0.07] bg-[#10141f] hover:border-white/[0.16] hover:bg-[#141927]"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[12px] font-semibold text-slate-100">{preset.name}</span>
-                    {active && <Sparkles className="w-3.5 h-3.5 text-[#7aa2ff] shrink-0" />}
-                  </div>
-                  <p className="mt-1 text-[10.5px] text-slate-400 leading-snug">{preset.tagline}</p>
-                  <div className="mt-1.5 text-[10px] font-mono text-teal-300/80">{preset.quotaNote}</div>
+        {!providers.length && <p className="text-meta text-ink-3">Connect a provider in Providers, then refresh.</p>}
+        <div className="overflow-y-auto min-h-32 flex-1 rounded-xl border border-line divide-y divide-line">
+          {roles.map(r => {
+            const key = current(r);
+            const model = models.get(key);
+            const dirty = key !== r.model;
+            return (
+              <div key={r.id} className="flex items-center gap-2 pl-2 hover:bg-surface">
+                <input type="checkbox" aria-label={"Select " + r.label} className="accent-accent"
+                  checked={selected.includes(r.id)} onChange={e => setSelected(e.target.checked
+                    ? [...selected, r.id] : selected.filter(id => id !== r.id))} />
+                <button className="flex flex-1 items-center text-left min-w-0 py-2 pr-2 gap-2 cursor-pointer"
+                  disabled={busy || !providers.length} title={r.tagline + "\n" + key}
+                  onClick={() => choose([r.id])}>
+                  <span className="w-[36%] shrink-0">
+                    <span className="flex items-center gap-1.5 text-[13px] font-medium"><RoleGlyph id={r.id} />{r.label}</span>
+                    <span className="block truncate text-caption text-ink-3">{SCOPE_LABELS[r.toolsScope]} · {r.steps} steps</span>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className={model ? "text-meta text-ink-2" : "text-meta text-warn"}>
+                      {model?.provider ?? key.split("/")[0] + " · Unavailable"}
+                      {dirty && <span className="ml-2 text-ok">Changed</span>}
+                    </span>
+                    <span className="block truncate text-caption font-mono text-ink-3">
+                      {key.slice(key.indexOf("/") + 1)}{!dirty && r.variant && " · " + r.variant}
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 text-ink-3" />
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })}
         </div>
-      )}
-
-      {/* Per-role Model Assignment */}
-      {config && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
-              Subagent Roles ({config.roles.length})
-            </div>
-            {hasDirtyChanges && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSaveCustom()}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#5b8cff] hover:bg-[#4c7ef0] text-white text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
-              >
-                {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                <span>Save & Live-Reload</span>
-              </button>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-white/[0.08] bg-[#0e121b] divide-y divide-white/[0.06] overflow-hidden">
-            {config.roles.map((role) => {
-              const vis = getSubagentRoleVisual(role.id);
-              const selectedVal = draftModels[role.id] || role.model;
-              const providerId = selectedVal.includes("/") ? selectedVal.split("/")[0] : "";
-              const quota = getQuotaTierBadge(providerId);
-              const isInKnownOptions =
-                modelGroups.recommended.some((m) => m.value === selectedVal) ||
-                modelGroups.extras.some((m) => m.value === selectedVal);
-
-              return (
-                <div
-                  key={role.id}
-                  className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center gap-2.5 justify-between"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] font-semibold ${vis.badgeClass}`}
-                      >
-                        <RoleGlyph id={role.id} />
-                        <span>{role.label}</span>
-                      </span>
-                      <span className="font-mono text-[10.5px] text-slate-500">@{role.id}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-white/[0.04] text-[10px] text-slate-400">
-                        {SCOPE_LABELS[role.toolsScope]}
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-500">
-                        max {role.steps} steps
-                      </span>
-                      {role.id === "senior-coder" && (
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/12 border border-cyan-400/25 text-[10px] font-medium text-cyan-300">
-                          Escalation · max 1
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-slate-400">{role.tagline}</div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {typeof role.variant === "string" && role.variant.trim() !== "" && (
-                      <span
-                        title={`Model variant: ${role.variant}`}
-                        className="px-1.5 py-0.5 rounded-md border border-violet-400/30 bg-violet-500/12 text-[10px] font-semibold text-violet-200"
-                      >
-                        {role.variant}
-                      </span>
-                    )}
-                    {quota && (
-                      <span
-                        className={`hidden md:inline-block px-1.5 py-0.5 rounded-md border text-[10px] font-medium ${quota.pillClass}`}
-                      >
-                        {quota.shortLabel}
-                      </span>
-                    )}
-                    <select
-                      value={selectedVal}
-                      disabled={saving}
-                      onChange={(e) =>
-                        setDraftModels((prev) => ({ ...prev, [role.id]: e.target.value }))
-                      }
-                      className="w-full sm:w-64 rounded-lg bg-[#141925] border border-white/[0.1] px-2.5 py-1.5 text-[11.5px] font-mono text-slate-200 focus:outline-none focus:border-[#5b8cff]/60 cursor-pointer"
-                    >
-                      {!isInKnownOptions && (
-                        <option value={selectedVal}>{selectedVal}</option>
-                      )}
-                      <optgroup label="Recommended Quota-Smart Models">
-                        {modelGroups.recommended.map((m) => (
-                          <option key={m.value} value={m.value}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                      {modelGroups.extras.length > 0 && (
-                        <optgroup label="Other Connected Models">
-                          {modelGroups.extras.map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        <div className="flex items-center gap-2">
+          <span role="status" className="flex-1 text-meta text-ink-3">
+            {unavailable ? "Replace unavailable models before saving." : saved ? "Saved. Applies when the engine is idle."
+              : changes.length ? changes.length + (changes.length === 1 ? " pending change" : " pending changes") : "Click a role to change its provider or model."}
+          </span>
+          {!!changes.length && <button className="btn-ghost" disabled={busy} onClick={() => edit({})}>Discard</button>}
+          <button className="btn-primary" disabled={busy || unavailable || !changes.length} onClick={save}>
+            {busy && <Loader2 className="size-3 animate-spin" />} Save changes
+          </button>
         </div>
-      )}
+      </>}
     </div>
   );
 };

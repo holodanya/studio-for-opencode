@@ -1,4 +1,4 @@
-import { readJsonSafe, readJsonStrict, StudioConfig, writeJsonAtomic } from "./config.js";
+import { readJsonSafe, readJsonStrict, subagentModelsPath, StudioConfig, writeJsonAtomic } from "./config.js";
 
 export type SubagentRoleId =
   | "explore"
@@ -8,8 +8,7 @@ export type SubagentRoleId =
   | "architect"
   | "reviewer"
   | "tester"
-  | "general"
-  | "local-coder";
+  | "general";
 
 export type SubagentPresetId =
   | "opencode-go-smart"
@@ -45,6 +44,8 @@ export interface SubagentsConfigResponse {
   activePreset: SubagentPresetId | "custom";
 }
 
+const GO_FLASH = "opencode-go/deepseek-v4.1-flash";
+
 const ROLE_META: Array<{
   id: SubagentRoleId;
   label: string;
@@ -60,7 +61,7 @@ const ROLE_META: Array<{
     tagline: "Parallel codebase mapping, symbol search & call-path tracing",
     toolsScope: "read-only",
     defaultSteps: 20,
-    defaultModel: "opencode-go/deepseek-v4.1-flash",
+    defaultModel: GO_FLASH,
     defaultDescription:
       "Fast read-only codebase explorer. Run 2-4 in parallel to map folders, find symbols, trace call paths, and summarize architecture.",
   },
@@ -70,24 +71,24 @@ const ROLE_META: Array<{
     tagline: "Web search, Context7 docs, DeepWiki & API comparisons",
     toolsScope: "web-docs",
     defaultSteps: 16,
-    defaultModel: "opencode-go/deepseek-v4.1-flash",
+    defaultModel: GO_FLASH,
     defaultDescription:
       "Web & documentation researcher with Context7, DeepWiki, Exa, and web search.",
   },
   {
     id: "coder",
     label: "Coder",
-    tagline: "Default parallel coder (DeepSeek V4.1 Flash high · ~4-5x lighter Go quota)",
+    tagline: "Default parallel coder for implementation and unit tests",
     toolsScope: "edit-shell",
     defaultSteps: 32,
-    defaultModel: "opencode-go/deepseek-v4.1-flash",
+    defaultModel: GO_FLASH,
     defaultDescription:
       "Parallel implementation coder with shell verification for features, refactors, UI/backend modules, and tests inside an assigned disjoint scope.",
   },
   {
     id: "senior-coder",
     label: "Senior Coder",
-    tagline: "Escalation-only heavy coder (max 1 in flight · DeepSeek V4 Pro low)",
+    tagline: "Escalation-only heavy coder (max 1 in flight)",
     toolsScope: "edit-shell",
     defaultSteps: 32,
     defaultModel: "opencode-go/deepseek-v4-pro",
@@ -120,7 +121,7 @@ const ROLE_META: Array<{
     tagline: "Runs test suites, typechecks, builds & diagnoses failures",
     toolsScope: "shell-test",
     defaultSteps: 24,
-    defaultModel: "opencode-go/deepseek-v4.1-flash",
+    defaultModel: GO_FLASH,
     defaultDescription:
       "Build, typecheck, and test verifier. Runs test suites, linters, and smoke tests without modifying source files.",
   },
@@ -130,38 +131,27 @@ const ROLE_META: Array<{
     tagline: "Autonomous multi-step worker for mixed read + edit + shell tasks",
     toolsScope: "full",
     defaultSteps: 28,
-    defaultModel: "opencode-go/deepseek-v4.1-flash",
+    defaultModel: GO_FLASH,
     defaultDescription:
       "General multi-step subagent worker for mixed research + coding + verification tasks.",
-  },
-  {
-    id: "local-coder",
-    label: "Nano Coder",
-    tagline: "Fast single-file test/boilerplate writer (14-step cap)",
-    toolsScope: "edit-only",
-    defaultSteps: 14,
-    defaultModel: "opencode-go/deepseek-v4.1-flash",
-    defaultDescription:
-      "Lightweight coding subagent (14-step cap) for creating or editing self-contained files and unit tests.",
   },
 ];
 
 export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
   {
     id: "opencode-go-smart",
-    name: "OpenCode Go ($10/mo · Flash 1017 Default + V4 Pro Escalation)",
-    tagline: "Routes parallel coder & fast roles to DeepSeek V4.1 Flash 1017 ($0.003/M cache), escalation senior-coder & architect to DeepSeek V4 Pro, reviewer to GLM-5.3",
-    quotaNote: "Unified PC & Mac default · $10/mo flat subscription · protects weekly Go quota (~4-5x lighter parallel coding)",
+    name: "OpenCode Go (Flash + V4 Pro)",
+    tagline: "DeepSeek V4.1 Flash for parallel tasks, V4 Pro for senior-coder and architect, GLM-5.3 for reviewer",
+    quotaNote: "OpenCode Go subscription shared across the selected roles",
     models: {
-      explore: "opencode-go/deepseek-v4.1-flash",
-      researcher: "opencode-go/deepseek-v4.1-flash",
-      coder: "opencode-go/deepseek-v4.1-flash",
+      explore: GO_FLASH,
+      researcher: GO_FLASH,
+      coder: GO_FLASH,
       "senior-coder": "opencode-go/deepseek-v4-pro",
       architect: "opencode-go/deepseek-v4-pro",
       reviewer: "opencode-go/glm-5.3",
-      tester: "opencode-go/deepseek-v4.1-flash",
-      general: "opencode-go/deepseek-v4.1-flash",
-      "local-coder": "opencode-go/deepseek-v4.1-flash",
+      tester: GO_FLASH,
+      general: GO_FLASH,
     },
   },
   {
@@ -178,7 +168,6 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
       reviewer: "venice/z-ai-glm-5-3",
       tester: "venice/qwen-3-8-flash",
       general: "venice/deepseek-v4-1-flash-1017",
-      "local-coder": "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
     },
   },
   {
@@ -195,7 +184,6 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
       reviewer: "venice/z-ai-glm-5-3",
       tester: "google/gemini-3.5-flash-lite",
       general: "google/gemini-3.8-flash",
-      "local-coder": "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
     },
   },
   {
@@ -212,7 +200,6 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
       reviewer: "nano-gpt/z-ai/glm-5.3",
       tester: "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
       general: "nano-gpt/deepseek/deepseek-v4-pro-0813",
-      "local-coder": "nano-gpt/deepseek/deepseek-v4.1-flash-1017",
     },
   },
   {
@@ -229,7 +216,6 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
       reviewer: "opencode/mimo-v2.6-flash-free",
       tester: "opencode/deepseek-v4.1-flash-free",
       general: "opencode/mimo-v2.6-flash-free",
-      "local-coder": "opencode/deepseek-v4.1-flash-free",
     },
   },
   {
@@ -246,7 +232,6 @@ export const SUBAGENT_PRESETS: SubagentPresetDef[] = [
       reviewer: "nano-gpt/z-ai/glm-5.3:thinking",
       tester: "nano-gpt/deepseek/deepseek-v4.1-flash",
       general: "openai/gpt-5.4-mini",
-      "local-coder": "nano-gpt/deepseek/deepseek-v4.1-flash",
     },
   },
 ];
@@ -377,7 +362,28 @@ export function updateSubagentsConfig(
     }
   }
 
+  const overrides: Record<string, string> = {};
+  for (const meta of ROLE_META) {
+    const next = agentMap[meta.id];
+    if (!next?.model) continue;
+    if (next.model !== meta.defaultModel) overrides[meta.id] = next.model;
+    if (next.model !== existing.agent?.[meta.id]?.model) {
+      // Variants belong to a particular model, not to the role.
+      delete next.variant;
+    }
+  }
+
+  const previous = existing.agent;
   existing.agent = agentMap;
   writeJsonAtomic(cfg.opencodeConfigPath, existing);
+  const stateDir = (cfg as { stateDir?: string }).stateDir;
+  if (stateDir) {
+    try {
+      writeJsonAtomic(subagentModelsPath(stateDir), overrides);
+    } catch (error) {
+      writeJsonAtomic(cfg.opencodeConfigPath, { ...existing, agent: previous });
+      throw error;
+    }
+  }
   return getSubagentsConfig(cfg);
 }

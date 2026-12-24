@@ -166,7 +166,7 @@ function recordSessionToolActivity(sessionId, toolName, childSessionIdFromMeta, 
     return (
       `\n[Studio Orchestrator Nudge] You have executed ${nextCount} direct read/search/shell/edit calls in the main session without spawning subagents. ` +
       `Your subagents run on OpenCode Go (5 independent pools, 5x-50x cache discount). ` +
-      `Delegate parallel work NOW via the \`task\` tool (\`explore\` for codebase mapping, \`coder\`/\`local-coder\` for disjoint file edits, \`tester\` for builds/tests, \`reviewer\`/\`architect\` for audits) instead of grinding in the main context.`
+      `Delegate parallel work NOW via the \`task\` tool (\`explore\` for codebase mapping, \`coder\` for disjoint file edits, \`tester\` for builds/tests, \`reviewer\`/\`architect\` for audits) instead of grinding in the main context.`
     );
   }
   return null;

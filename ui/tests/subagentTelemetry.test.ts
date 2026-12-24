@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { messageHasActiveSubagents } from "../src/lib/chatVirtual.ts";
 import {
   applySubagentLiveEvent,
+  collectRunningBackgroundTasks,
+  confirmBackgroundCancel,
+  mergeBackgroundNotices,
   extractSubagentMeta,
   formatShortModelName,
   formatSubagentLiveActivity,
@@ -205,7 +209,7 @@ test("formatSubagentLiveActivity transitions cleanly from read -> waiting -> thi
           tool: "read",
           state: {
             status: "running",
-            input: { filePath: "C:\\Projects\\ExampleHub\\src\\AppRuntime.cs" },
+            input: { filePath: "C:\\Projects\\App\\src\\AppRuntime.cs" },
             time: { start: Date.now() },
           },
         },
@@ -232,7 +236,7 @@ test("formatSubagentLiveActivity transitions cleanly from read -> waiting -> thi
           tool: "read",
           state: {
             status: "completed",
-            input: { filePath: "C:\\Projects\\ExampleHub\\src\\AppRuntime.cs" },
+            input: { filePath: "C:\\Projects\\App\\src\\AppRuntime.cs" },
             output: "...",
             time: { start: Date.now() - 8, end: Date.now() },
           },
@@ -377,6 +381,79 @@ function makeNoticeBundle(childId: string, state: "completed" | "error", at: num
   };
 }
 
+test("completed launchers keep receiving child telemetry until the last background notice", () => {
+  const now = Date.now();
+  const tasks = [makeBgTaskPart("p1", "ses_a", now - 7000), makeBgTaskPart("p2", "ses_b", now - 7000)];
+  const parent: OcMessageBundle = {
+    info: { id: "msg_bg", role: "assistant", sessionID: "ses_parent", time: { created: now - 8000, completed: now - 6000 } },
+    parts: tasks,
+  };
+  const messages = [parent];
+  const check = (expected: string[]) => {
+    const results = collectBackgroundTaskResults(messages);
+    const running = collectRunningBackgroundTasks(messages, results, now);
+    const ids = new Set(running.map((worker) => worker.partId));
+    assert.deepEqual([...ids], expected);
+    assert.equal(messageHasActiveSubagents(parent, false, ids), expected.length > 0);
+    assert.equal(messageHasActiveSubagents({ ...parent, parts: [tasks[0]] }, false, ids), ids.has("p1"));
+    // The first swarm in a chat has no prior notices to pass to the row.
+    const resolved = resolveBackgroundTaskParts(tasks, messages.length === 1 ? undefined : results, now);
+    assert.equal(resolved.backgroundRunning, expected.length);
+    return resolved.parts;
+  };
+  const parts = check(["p1", "p2"]);
+  const live = applySubagentLiveEvent({}, {
+    type: "message.part.updated",
+    properties: { part: { type: "reasoning", id: "r", sessionID: "ses_b", text: "" } },
+  }, parent.info.sessionID);
+  const child = extractSubagentMeta(parts[1]).childSessionId!;
+  assert.equal(formatSubagentLiveActivity(live[child]).phase, "thinking");
+  messages.push(makeNoticeBundle("ses_a", "completed", now));
+  assert.equal(check(["p2"])[0].state.status, "completed");
+  messages.push(makeNoticeBundle("ses_b", "error", now));
+  assert.equal(check([])[1].state.status, "error");
+});
+
+test("recover lost researcher reports without rolling back an active orchestrator or another worker", () => {
+  const now = Date.now();
+  const launch: OcMessageBundle = {
+    info: { id: "msg_bg", sessionID: "ses_parent", role: "assistant", time: { created: now - 9000 } },
+    parts: [makeBgTaskPart("p1", "research", now - 8000), makeBgTaskPart("p2", "other", now - 7000)],
+  };
+  const result = makeNoticeBundle("research", "completed", now - 100);
+  const other = makeNoticeBundle("other", "error", now);
+  const streamed: OcMessageBundle = {
+    info: { id: "new", role: "assistant", sessionID: "ses_parent", time: { created: now } },
+    parts: [{ type: "text", id: "t", sessionID: "ses_parent", messageID: "new", text: "newer" }],
+  };
+  const ids = new Set(["research"]);
+  const history = [launch, result, other, { ...streamed, parts: [] }];
+  for (const local of [[launch, streamed], [launch, { ...result, parts: [] }, streamed]]) {
+    assert.strictEqual(mergeBackgroundNotices(local, history, "another", ids), local);
+    assert.strictEqual(mergeBackgroundNotices(local, [launch], "ses_parent", ids), local);
+    const merged = mergeBackgroundNotices(local, history, "ses_parent", ids);
+    assert.deepEqual(merged, [launch, result, streamed]);
+    assert.strictEqual(merged[2], streamed);
+    assert.deepEqual(collectRunningBackgroundTasks(merged).map((w) => w.childSessionId), ["other"]);
+    assert.strictEqual(mergeBackgroundNotices(merged, history, "ses_parent", ids), merged);
+  }
+});
+
+test("a late manual stop cannot turn a delivered report into an error", async () => {
+  const done = makeNoticeBundle("research", "completed", 100);
+  const stop = makeNoticeBundle("research", "error", 200);
+  stop.info.id = "late_stop";
+  const notice = { parentSessionId: "ses_parent", text: "cancel" };
+  assert.equal(await confirmBackgroundCancel(notice, "research", async () => [done]), false);
+  assert.equal(await confirmBackgroundCancel(notice, "research", async () => []), true);
+  for (const history of [[done, stop], [stop, done]]) {
+    const results = collectBackgroundTaskResults(history);
+    assert.equal(results.research.state, "completed");
+    assert.equal(results.research.at, 100);
+    assert.equal(results.research.body, "ZIP OK");
+  }
+});
+
 test("parseBackgroundTaskNotice extracts id/state/summary and ignores normal text", () => {
   const n = parseBackgroundTaskNotice(
     `<task id="ses_a" state="completed">\n<summary>Background task completed: X</summary>\n<task_result>\nbody\n</task_result>\n</task>`
@@ -437,8 +514,7 @@ test("resolveBackgroundTaskParts stops spinning stale background tasks with lost
   assert.strictEqual(res.parts[0], part);
 });
 
-test("collectRunningBackgroundTasks lists only unfinished background workers", async () => {
-  const { collectRunningBackgroundTasks } = await import("../src/lib/subagentTelemetry.ts");
+test("collectRunningBackgroundTasks lists only unfinished background workers", () => {
   const now = 1_700_000_100_000;
   const assistant: OcMessageBundle = {
     info: { id: "msg_a", sessionID: "ses_parent", role: "assistant", time: { created: now - 90_000 } } as OcMessageBundle["info"],

@@ -26,8 +26,6 @@ import {
   SelectedModel,
   SkillEntry,
   StudioHealth,
-  SubagentPresetId,
-  SubagentsConfigResponse,
   TelemetrySnapshot,
 } from "../lib/types";
 import { AppearanceSettings } from "../lib/appearance";
@@ -79,11 +77,6 @@ interface SettingsModalProps {
   autoReviewLog: AutoReviewLogEntry[];
   onRefreshAutoReviewLog: () => Promise<void>;
   onClearAutoReviewLog: () => Promise<void>;
-  onLoadSubagentsConfig?: () => Promise<SubagentsConfigResponse>;
-  onSaveSubagentsConfig?: (payload: {
-    preset?: SubagentPresetId;
-    updates?: Array<{ id: string; model?: string; steps?: number }>;
-  }) => Promise<SubagentsConfigResponse & { ok: boolean }>;
   onReloadAgents?: () => Promise<void>;
   activeProjectPath?: string | null;
   onPermissionsChanged?: (rules: ProjectPermissionRule[]) => void;
@@ -129,8 +122,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   autoReviewLog,
   onRefreshAutoReviewLog,
   onClearAutoReviewLog,
-  onLoadSubagentsConfig,
-  onSaveSubagentsConfig,
   onReloadAgents,
   activeProjectPath = null,
   onPermissionsChanged,
@@ -149,7 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -162,12 +153,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 app-no-drag"
+      className="fixed inset-0 z-[9999] bg-black/70 flex items-center justify-center p-4 app-no-drag"
     >
-      <div className="w-[820px] max-w-[96vw] h-[640px] max-h-[88vh] rounded-2xl border border-[#283044] bg-[#10131a] shadow-2xl shadow-black/80 flex overflow-hidden">
+      <div className={`${tab === "subagents" ? "w-[940px]" : "w-[820px]"} max-w-[96vw] h-[640px] max-h-[88vh] rounded-2xl border border-line-strong bg-panel shadow-2xl flex overflow-hidden`}>
         {/* Left settings nav */}
-        <div className="w-[215px] shrink-0 bg-[#0d1016] border-r border-[#1e2432] p-3 flex flex-col">
-          <div className="px-2.5 py-2 text-[13px] font-semibold text-slate-100">
+        <div className="w-[215px] shrink-0 bg-panel border-r border-line p-3 flex flex-col">
+          <div className="px-2.5 py-2 text-[13px] font-semibold text-zinc-100">
             Settings
           </div>
           <nav className="mt-1 space-y-1 flex-1">
@@ -180,8 +171,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => setTab(item.id)}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
                     active
-                      ? "bg-[#1a2234] text-white border border-[#2d3a57]"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent"
+                      ? "bg-elevated text-white border border-line-strong"
+                      : "text-ink-2 hover:text-zinc-200 hover:bg-white/[0.04] border border-transparent"
                   }`}
                 >
                   {item.icon}
@@ -190,21 +181,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               );
             })}
           </nav>
-          <div className="px-2.5 pt-2 border-t border-[#1b202d] text-[10.5px] font-mono text-slate-500">
+          <div className="px-2.5 pt-2 border-t border-line text-meta font-mono text-ink-3">
             OpenCode v{health?.engine.version || "1.19.6"} · Studio v{health?.studioVersion || "0.1.0-beta.3"}
           </div>
         </div>
 
         {/* Right content area */}
         <div className="flex-1 min-w-0 flex flex-col">
-          <div className="h-12 px-4 border-b border-[#1e2432] flex items-center justify-between shrink-0">
-            <span className="text-[13.5px] font-semibold text-slate-100">
+          <div className="h-12 px-4 border-b border-line flex items-center justify-between shrink-0">
+            <span className="text-[13.5px] font-semibold text-zinc-100">
               {NAV_ITEMS.find((i) => i.id === tab)?.label}
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+              className="p-1.5 rounded-lg text-ink-2 hover:text-white hover:bg-white/[0.06] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -226,13 +217,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="h-full overflow-y-auto p-4">
                 <SubagentsPanel
                   catalog={catalog}
-                  onLoadConfig={
-                    onLoadSubagentsConfig || (() => getStudioApi(machine).getSubagentsConfig())
-                  }
-                  onSaveConfig={
-                    onSaveSubagentsConfig ||
-                    ((payload) => getStudioApi(machine).updateSubagentsConfig(payload))
-                  }
+                  key={machine}
+                  machine={machine}
+                  machineLabel={activeMachineLabel}
+                  onRefreshProviders={onRefreshProviders}
                   onReloadAgents={onReloadAgents}
                 />
               </div>
@@ -280,38 +268,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
             {tab === "connection" && (
               <div className="h-full overflow-y-auto p-4 space-y-4">
-                <div className="p-4 rounded-xl bg-[#131720] border border-[#222836] space-y-3">
+                <div className="p-4 rounded-xl bg-surface border border-line-medium space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-ok" />
                       <span className="text-[13.5px] font-semibold text-white">
                         {activeMachineLabel} ({machine === "peer" ? "Remote Peer" : "Local Host"})
                       </span>
                     </div>
-                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                    <span className="font-mono text-meta px-2 py-0.5 rounded bg-white/[0.04] text-ok">
                       Connected
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-[12px] font-mono">
-                    <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2330]">
-                      <div className="text-[10.5px] text-slate-500">Engine</div>
-                      <div className="text-slate-200 mt-0.5">
+                    <div className="p-2.5 rounded-lg bg-canvas border border-line">
+                      <div className="text-meta text-ink-3">Engine</div>
+                      <div className="text-zinc-200 mt-0.5">
                         opencode v{health?.engine.version || "1.19.6"} (PID {health?.engine.pid ?? "—"})
                       </div>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2330]">
-                      <div className="text-[10.5px] text-slate-500">Projects Root</div>
-                      <div className="text-slate-200 mt-0.5 truncate">
+                    <div className="p-2.5 rounded-lg bg-canvas border border-line">
+                      <div className="text-meta text-ink-3">Projects Root</div>
+                      <div className="text-zinc-200 mt-0.5 truncate">
                         {health?.projectsRoot || "~/Projects"}
                       </div>
                     </div>
                   </div>
 
                   {health?.tailscaleUrl && (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2330]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-canvas border border-line">
                       <div>
-                        <div className="text-[10.5px] text-slate-500">Tailscale Remote URL</div>
-                        <div className="font-mono text-[12px] text-slate-200">
+                        <div className="text-meta text-ink-3">Tailscale Remote URL</div>
+                        <div className="font-mono text-[12px] text-zinc-200">
                           {health.tailscaleUrl}
                         </div>
                       </div>
@@ -323,9 +311,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             setTimeout(() => setCopied(false), 1500);
                           });
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#192030] hover:bg-[#232d44] text-[11.5px] text-slate-200 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-elevated hover:bg-active text-[11.5px] text-zinc-200 cursor-pointer"
                       >
-                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copied ? <Check className="w-3.5 h-3.5 text-ok" /> : <Copy className="w-3.5 h-3.5" />}
                         {copied ? "Copied" : "Copy"}
                       </button>
                     </div>
@@ -344,7 +332,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           setRestarting(false);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a2234] hover:bg-[#232e46] border border-[#2c3a57] text-[12px] text-slate-200 cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-active border border-line-strong text-[12px] text-zinc-200 cursor-pointer disabled:opacity-50"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${restarting ? "animate-spin" : ""}`} />
                       Restart Engine
@@ -353,11 +341,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={onRefreshPeer}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141a26] hover:bg-[#1c2436] border border-[#242e42] text-[12px] text-slate-300 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-line-medium text-[12px] text-zinc-300 cursor-pointer"
                       >
                         <span
                           className={`w-2 h-2 rounded-full ${
-                            peerStatus.online ? "bg-emerald-400" : "bg-amber-400"
+                            peerStatus.online ? "bg-ok" : "bg-warn"
                           }`}
                         />
                         Peer: {peerStatus.name} ({peerStatus.online ? "Online" : "Offline"}) · Refresh
@@ -367,8 +355,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {window.studioDesktop?.isDesktop && (
-                  <div className="p-4 rounded-xl bg-[#131720] border border-[#222836] space-y-2.5">
-                    <div className="text-[12.5px] font-semibold text-slate-100">
+                  <div className="p-4 rounded-xl bg-surface border border-line-medium space-y-2.5">
+                    <div className="text-[12.5px] font-semibold text-zinc-100">
                       Desktop App Server Endpoint
                     </div>
                     <div className="flex gap-2">
@@ -376,12 +364,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="text"
                         value={hostInput}
                         onChange={(e) => setHostInput(e.target.value)}
-                        className="flex-1 px-3 py-1.5 rounded-lg bg-[#0b0d12] border border-[#262e40] font-mono text-[12px] text-slate-100 focus:outline-none focus:border-[#5b8cff]"
+                        className="flex-1 px-3 py-1.5 rounded-lg bg-canvas border border-line-medium font-mono text-[12px] text-zinc-100 focus:outline-none focus:border-accent"
                       />
                       <button
                         type="button"
                         onClick={() => void window.studioDesktop?.setHostUrl(hostInput)}
-                        className="px-3.5 py-1.5 rounded-lg bg-[#5b8cff] hover:bg-[#4a7bf0] text-white text-[12px] font-medium cursor-pointer"
+                        className="px-3.5 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-[12px] font-medium cursor-pointer"
                       >
                         Switch Host
                       </button>
@@ -390,7 +378,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setHostInput("http://127.0.0.1:4097")}
-                        className="text-[11px] font-mono text-slate-400 hover:text-white cursor-pointer"
+                        className="text-meta font-mono text-ink-2 hover:text-white cursor-pointer"
                       >
                         Preset: Localhost (:4097)
                       </button>

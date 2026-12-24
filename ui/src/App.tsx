@@ -50,6 +50,7 @@ import { useSessionEvents } from "./hooks/useSessionEvents";
 import {
   applySubagentLiveEvent,
   buildBackgroundCancelNotice,
+  confirmBackgroundCancel,
   collectChildSessionLabels,
 } from "./lib/subagentTelemetry";
 import {
@@ -664,8 +665,6 @@ export default function App() {
     const oc = getOcApi(activeMachine);
     try {
       let prov = await oc.listProviders(dir).catch(() => null);
-      // If a directory-scoped lookup failed or returned empty (e.g. brand-new install
-      // or stale project path), fall back once to the global unscoped /provider endpoint.
       if ((!prov || !Array.isArray(prov.all) || prov.all.length === 0) && dir) {
         prov = await oc.listProviders(undefined).catch(() => null);
       }
@@ -798,7 +797,6 @@ export default function App() {
 
   // Auto-retry loading provider catalog on cold startup until providers appear
   // (e.g. first launch on a clean Windows PC while OpenCode warms up models.dev).
-  // Runs even before any project directory exists so a brand-new install always populates models.
   useEffect(() => {
     if (catalog && catalog.all.length > 0) return;
     const id = setInterval(() => {
@@ -2979,6 +2977,7 @@ export default function App() {
   );
 
   const commandPaletteItems = useMemo<CommandItem[]>(() => {
+    if (!commandPaletteOpen) return [];
     const items: CommandItem[] = [];
 
     // 1. Core Actions
@@ -3066,7 +3065,7 @@ export default function App() {
         id: "act-memory-explorer",
         group: "action",
         title: "Open Memory Explorer",
-        subtitle: "Search, browse, add, and clean memory-store facts",
+        subtitle: "Search, browse, add, and clean local memory facts",
         keywords: "memory sqlite brain facts search tags explorer",
         onSelect: () => {
           setInspectorOpen(true);
@@ -3320,6 +3319,7 @@ export default function App() {
 
     return items;
   }, [
+    commandPaletteOpen,
     activeProject,
     activeMachine,
     activeDirectory,
@@ -3360,8 +3360,182 @@ export default function App() {
     handleSelectModel,
   ]);
 
+  const rewindCheckpoints = useMemo(
+    () => (rewindOpen ? buildSessionCheckpoints(visibleMessages) : []),
+    [rewindOpen, visibleMessages]
+  );
+
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
+  const refreshProjectFilesAndDiffRef = useRef(refreshProjectFilesAndDiff);
+  refreshProjectFilesAndDiffRef.current = refreshProjectFilesAndDiff;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
+  const handleChatReplyPermission = useCallback(
+    async (id: string, reply: "once" | "always" | "reject", message?: string) => {
+      const dir = activeDirRef.current;
+      const mach = activeMachineRef.current;
+      if (!dir) return;
+      manuallyRepliedPermIdsRef.current.add(id);
+      await getOcApi(mach).replyPermission(dir, id, reply, message);
+      setPermissions((prev) => prev.filter((p) => p.id !== id));
+      setPermissionReviews((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleChatReplyQuestion = useCallback(async (id: string, answers: string[][]) => {
+    const dir = activeDirRef.current;
+    const mach = activeMachineRef.current;
+    if (!dir) return;
+    await getOcApi(mach).replyQuestion(dir, id, answers);
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+  }, []);
+
+  const handleChatRejectQuestion = useCallback(async (id: string) => {
+    const dir = activeDirRef.current;
+    const mach = activeMachineRef.current;
+    if (!dir) return;
+    await getOcApi(mach).rejectQuestion(dir, id);
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+  }, []);
+
+  const handleChatForkAt = useCallback(async (messageId: string) => {
+    const dir = activeDirRef.current;
+    const sid = activeSessionIdRef.current;
+    const mach = activeMachineRef.current;
+    if (!dir || !sid) return;
+    try {
+      const forked = await getOcApi(mach).forkSession(dir, sid, messageId);
+      const key = machineDirKey(mach, dir);
+      setSessionsByKey((prev) => ({
+        ...prev,
+        [key]: [forked, ...(prev[key] || [])],
+      }));
+      setActiveSessionId(forked.id);
+      showToastRef.current("Forked from selected message");
+    } catch (e) {
+      showToastRef.current(e instanceof Error ? e.message : "Fork failed");
+    }
+  }, []);
+
+  const handleChatRevertTo = useCallback(async (messageId: string) => {
+    const dir = activeDirRef.current;
+    const sid = activeSessionIdRef.current;
+    const mach = activeMachineRef.current;
+    if (!dir || !sid) return;
+    try {
+      const targetMsg = messagesRef.current.find((m) => m.info.id === messageId);
+      const restoredText = targetMsg?.parts
+        .filter((p): p is { type: "text"; text: string; id: string; sessionID: string; messageID: string } => p.type === "text")
+        .map((p) => p.text)
+        .join("\n")
+        .trim();
+
+      const updatedSess = await getOcApi(mach).revertSession(dir, sid, messageId);
+      const key = machineDirKey(mach, dir);
+      setSessionsByKey((prev) => ({
+        ...prev,
+        [key]: (prev[key] || []).map((s) =>
+          s.id === sid
+            ? { ...s, ...updatedSess, revert: updatedSess?.revert || { messageID: messageId } }
+            : s
+        ),
+      }));
+      if (restoredText) setComposerText(restoredText);
+      void refreshProjectFilesAndDiffRef.current(mach, dir);
+      showToastRef.current("Reverted session & workspace state");
+    } catch (e) {
+      showToastRef.current(e instanceof Error ? e.message : "Revert failed");
+    }
+  }, []);
+
+  const handleChatQuickPrompt = useCallback((promptText: string) => {
+    void handleSendRef.current(promptText, []);
+  }, []);
+
+  const handleCloseChatSearch = useCallback(() => {
+    setChatSearchOpen(false);
+  }, []);
+
+  const handleChatLoadChildTrace = useCallback(async (childSessionId: string) => {
+    const dir = activeDirRef.current;
+    const mach = activeMachineRef.current;
+    if (!dir) return [];
+    return getOcApi(mach).listMessages(dir, childSessionId);
+  }, []);
+
+  const handleChatAbortSubagent = useCallback((childSessionId: string, reason?: string) => {
+    const dir = activeDirRef.current;
+    const mach = activeMachineRef.current;
+    if (!dir) return;
+    void getOcApi(mach)
+      .abortSession(dir, childSessionId)
+      .then(async () => {
+        const notice = buildBackgroundCancelNotice(messagesRef.current, childSessionId, reason);
+        if (notice) {
+          const noticeIdentity: ChatToolsIdentity = {
+            machine: mach,
+            directory: dir,
+            sessionId: notice.parentSessionId,
+          };
+          try {
+            const prepared = await toolsControllerRef.current.prepareForSend(
+              noticeIdentity,
+              () =>
+                getStudioApi(mach)
+                  .getSessionPrefs(notice.parentSessionId)
+                  .then((r) => r.prefs),
+              () => getStudioApi(mach).getToolsCatalog(dir)
+            );
+            const shouldNotify = await confirmBackgroundCancel(notice, childSessionId, (parentId) =>
+              getOcApi(mach).listMessages(dir, parentId)
+            );
+            if (!shouldNotify) {
+              showToastRef.current("Subagent already finished");
+              return;
+            }
+            await getOcApi(mach).sendPromptAsync(dir, notice.parentSessionId, {
+              agent: notice.agent,
+              model: notice.model,
+              variant: notice.variant,
+              parts: [{ type: "text", text: notice.text, synthetic: true }],
+              chatTools: toChatToolsPayload(
+                normalizeChatToolsPreferences(prepared.preferences),
+                prepared.catalog
+              ),
+            });
+          } catch (e) {
+            showToastRef.current(
+              e instanceof Error ? e.message : "Failed to resume background notice"
+            );
+          }
+        }
+        showToastRef.current(
+          reason
+            ? `Watchdog stopped subagent: ${reason}`
+            : "Stopped subagent — returning control to orchestrator"
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleChatCycleWatchdogMode = useCallback(() => {
+    setWatchdogMode((cur) => {
+      const next = nextWatchdogMode(cur);
+      saveWatchdogMode(next);
+      showToastRef.current(`Subagent Watchdog: ${next}`);
+      return next;
+    });
+  }, []);
+
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#0b0c0f] text-[#edf0f5] flex">
+    <div data-chat-dragging={chatDragActive || undefined} className="h-screen w-screen overflow-hidden bg-canvas text-ink flex">
       {sidebarOpen && (
         <Sidebar
           localMachineName={localMachineName}
@@ -3561,15 +3735,21 @@ export default function App() {
         />
 
         {toast && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-[#182032] border border-[#35466b] text-[12.5px] text-slate-100 shadow-2xl">
+          <div
+            role="status"
+            className="absolute top-14 left-1/2 -translate-x-1/2 z-50 max-w-[min(560px,90%)] px-3 py-2 rounded-xl bg-elevated border border-line-medium text-[12.5px] text-ink shadow-xl"
+          >
             {toast}
           </div>
         )}
 
         {connectionError && (
           <div className="px-4 sm:px-6 pt-2">
-            <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 px-3.5 py-2 rounded-2xl bg-rose-950/35 border border-rose-500/35 text-[12px] text-rose-200">
-              <span className="truncate">{connectionError}</span>
+            <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 pl-3 pr-1.5 h-9 rounded-xl border border-line-medium bg-surface text-[12px] text-ink-2">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-err shrink-0" />
+                <span className="truncate">{connectionError}</span>
+              </span>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
@@ -3586,14 +3766,14 @@ export default function App() {
                         : Promise.resolve(),
                     ]);
                   }}
-                  className="px-2.5 py-1 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-medium cursor-pointer"
+                  className="btn-secondary !h-6 !px-2"
                 >
                   Retry
                 </button>
                 <button
                   type="button"
                   onClick={() => setConnectionError(null)}
-                  className="px-2 py-1 text-rose-300/80 hover:text-white cursor-pointer"
+                  className="btn-ghost !h-6 !px-2"
                 >
                   Dismiss
                 </button>
@@ -3645,22 +3825,22 @@ export default function App() {
             style={splitOpen ? { width: `${splitRatio}%` } : undefined}
             className={`min-w-0 overflow-hidden h-full flex flex-col relative ${
               splitOpen
-                ? `shrink-0 border-t-2 transition-colors ${
+                ? `shrink-0 border-t transition-colors ${
                     primaryDragOver
-                      ? "border-t-[#5b8cff] ring-1 ring-inset ring-[#5b8cff]/45"
+                      ? "border-t-accent ring-1 ring-inset ring-accent/25"
                       : focusedPane === "primary"
-                        ? "border-t-[#5b8cff]"
+                        ? "border-t-accent"
                         : "border-t-transparent"
                   }`
                 : primaryDragOver
-                  ? "flex-1 ring-1 ring-inset ring-[#5b8cff]/40"
+                  ? "flex-1 ring-1 ring-inset ring-accent/25"
                   : "flex-1"
             }`}
           >
             {primaryFileDragOver && (
-              <div className="absolute inset-2 z-50 rounded-2xl border-2 border-dashed border-[#5b8cff]/80 bg-[#0b0e18]/75 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
-                <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#131826]/95 border border-[#5b8cff]/45 shadow-2xl text-[#b6ceff] text-[13px] font-medium">
-                  <ImagePlus className="w-4 h-4 text-[#7aa2ff]" />
+              <div className="absolute inset-2 z-50 rounded-2xl border border-dashed border-line-strong bg-canvas/80 flex items-center justify-center pointer-events-none">
+                <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-elevated border border-line-medium shadow-xl text-ink text-[13px]">
+                  <ImagePlus className="w-4 h-4 text-ink-3" />
                   <span>Drop image or file to attach</span>
                 </div>
               </div>
@@ -3685,13 +3865,11 @@ export default function App() {
             />
 
             {splitOpen && (
-              <div className="@container h-11 shrink-0 px-2 bg-[#0f1219] border-b border-[#1d2331] flex items-center justify-between gap-1.5 overflow-hidden">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+              <div className="app-drag @container min-h-11 py-1 shrink-0 px-2 bg-panel border-b border-line flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-auto">
                   <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      focusedPane === "primary"
-                        ? "bg-[#5b8cff] shadow-[0_0_6px_rgba(91,140,255,0.9)]"
-                        : "bg-slate-600"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      focusedPane === "primary" ? "bg-accent" : "bg-ink-4"
                     }`}
                     title={
                       focusedPane === "primary"
@@ -3779,160 +3957,31 @@ export default function App() {
           permissions={activePermissions}
           permissionReviews={permissionReviews}
           questions={activeQuestions}
-          onReplyPermission={async (id, reply, message) => {
-            if (!activeDirectory) return;
-            manuallyRepliedPermIdsRef.current.add(id);
-            await getOcApi(activeMachine).replyPermission(activeDirectory, id, reply, message);
-            setPermissions((prev) => prev.filter((p) => p.id !== id));
-            setPermissionReviews((prev) => {
-              const next = { ...prev };
-              delete next[id];
-              return next;
-            });
-          }}
+          onReplyPermission={handleChatReplyPermission}
           onSaveProjectAllowRule={handleSaveProjectAllowRule}
-          onReplyQuestion={async (id, answers) => {
-            if (!activeDirectory) return;
-            await getOcApi(activeMachine).replyQuestion(activeDirectory, id, answers);
-            setQuestions((prev) => prev.filter((q) => q.id !== id));
-          }}
-          onRejectQuestion={async (id) => {
-            if (!activeDirectory) return;
-            await getOcApi(activeMachine).rejectQuestion(activeDirectory, id);
-            setQuestions((prev) => prev.filter((q) => q.id !== id));
-          }}
-          onForkAt={async (messageId) => {
-            if (!activeDirectory || !activeSessionId) return;
-            try {
-              const forked = await getOcApi(activeMachine).forkSession(
-                activeDirectory,
-                activeSessionId,
-                messageId
-              );
-              const key = machineDirKey(activeMachine, activeDirectory);
-              setSessionsByKey((prev) => ({
-                ...prev,
-                [key]: [forked, ...(prev[key] || [])],
-              }));
-              setActiveSessionId(forked.id);
-              showToast("Forked from selected message");
-            } catch (e) {
-              showToast(e instanceof Error ? e.message : "Fork failed");
-            }
-          }}
-          onRevertTo={async (messageId) => {
-            if (!activeDirectory || !activeSessionId) return;
-            try {
-              // Restore reverted user prompt text into composer for quick editing
-              const targetMsg = messages.find((m) => m.info.id === messageId);
-              const restoredText = targetMsg?.parts
-                .filter((p): p is { type: "text"; text: string; id: string; sessionID: string; messageID: string } => p.type === "text")
-                .map((p) => p.text)
-                .join("\n")
-                .trim();
-
-              const updatedSess = await getOcApi(activeMachine).revertSession(
-                activeDirectory,
-                activeSessionId,
-                messageId
-              );
-              const key = machineDirKey(activeMachine, activeDirectory);
-              setSessionsByKey((prev) => ({
-                ...prev,
-                [key]: (prev[key] || []).map((s) =>
-                  s.id === activeSessionId
-                    ? { ...s, ...updatedSess, revert: updatedSess?.revert || { messageID: messageId } }
-                    : s
-                ),
-              }));
-              if (restoredText) setComposerText(restoredText);
-              void refreshProjectFilesAndDiff(activeMachine, activeDirectory);
-              showToast("Reverted session & workspace state");
-            } catch (e) {
-              showToast(e instanceof Error ? e.message : "Revert failed");
-            }
-          }}
-          onQuickPrompt={(promptText) => void handleSend(promptText, [])}
+          onReplyQuestion={handleChatReplyQuestion}
+          onRejectQuestion={handleChatRejectQuestion}
+          onForkAt={handleChatForkAt}
+          onRevertTo={handleChatRevertTo}
+          onQuickPrompt={handleChatQuickPrompt}
           onContinueInterrupted={handleContinueInterrupted}
           wasRecentlyAborted={Boolean(activeSessionId && lastAbortedSessionId === activeSessionId)}
           searchOpen={chatSearchOpen}
-          onCloseSearch={() => setChatSearchOpen(false)}
+          onCloseSearch={handleCloseChatSearch}
           agents={agents}
           subagentLiveById={subagentLiveById}
-          onLoadChildTrace={async (childSessionId) => {
-            if (!activeDirectory) return [];
-            return getOcApi(activeMachine).listMessages(activeDirectory, childSessionId);
-          }}
-          onAbortSubagent={(childSessionId, reason) => {
-            if (!activeDirectory) return;
-            void getOcApi(activeMachine)
-              .abortSession(activeDirectory, childSessionId)
-              .then(async () => {
-                // Background child: the engine sends no notice on cancel — wake the orchestrator ourselves.
-                const notice = buildBackgroundCancelNotice(messagesRef.current, childSessionId, reason);
-                if (notice) {
-                  const noticeIdentity: ChatToolsIdentity = {
-                    machine: activeMachine,
-                    directory: activeDirectory,
-                    sessionId: notice.parentSessionId,
-                  };
-                  try {
-                    // Preparing an inactive parent must never clobber the visible chat's
-                    // picker; the controller scopes prefs/catalog to this identity.
-                    const prepared = await toolsControllerRef.current.prepareForSend(
-                      noticeIdentity,
-                      () =>
-                        getStudioApi(activeMachine)
-                          .getSessionPrefs(notice.parentSessionId)
-                          .then((r) => r.prefs),
-                      () => getStudioApi(activeMachine).getToolsCatalog(activeDirectory)
-                    );
-                    await getOcApi(activeMachine).sendPromptAsync(
-                      activeDirectory,
-                      notice.parentSessionId,
-                      {
-                        agent: notice.agent,
-                        model: notice.model,
-                        variant: notice.variant,
-                        parts: [{ type: "text", text: notice.text, synthetic: true }],
-                        chatTools: toChatToolsPayload(
-                          normalizeChatToolsPreferences(prepared.preferences),
-                          prepared.catalog
-                        ),
-                      }
-                    );
-                  } catch (e) {
-                    // Fail closed: never wake the orchestrator with a permissive `all`
-                    // filter when its saved prefs/catalog could not be loaded.
-                    showToast(
-                      e instanceof Error ? e.message : "Failed to resume background notice"
-                    );
-                  }
-                }
-                showToast(
-                  reason
-                    ? `Watchdog stopped subagent: ${reason}`
-                    : "Stopped subagent — returning control to orchestrator"
-                );
-              })
-              .catch(() => {});
-          }}
+          onLoadChildTrace={handleChatLoadChildTrace}
+          onAbortSubagent={handleChatAbortSubagent}
           watchdogMode={watchdogMode}
-          onCycleWatchdogMode={() => {
-            setWatchdogMode((cur) => {
-              const next = nextWatchdogMode(cur);
-              saveWatchdogMode(next);
-              showToast(`Subagent Watchdog: ${next}`);
-              return next;
-            });
-          }}
+          onCycleWatchdogMode={handleChatCycleWatchdogMode}
         />
 
         {revertedCount > 0 && activeSessionId && activeDirectory && (
           <div className="px-4 sm:px-6 pb-1">
-            <div className="max-w-4xl mx-auto flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[12px] text-amber-200">
-              <span>
-                Reverted {revertedCount} message{revertedCount > 1 ? "s" : ""}. Edit &amp; send a new prompt to branch here, or restore:
+            <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 pl-3 pr-1.5 py-1.5 rounded-xl border border-line-medium bg-surface text-[12px] text-ink-2">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-warn shrink-0" />
+                Reverted {revertedCount} message{revertedCount > 1 ? "s" : ""}. Send a new prompt to branch from here, or restore them.
               </span>
               <button
                 type="button"
@@ -3955,9 +4004,9 @@ export default function App() {
                     showToast(e instanceof Error ? e.message : "Undo revert failed");
                   }
                 }}
-                className="px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-medium cursor-pointer shrink-0"
+                className="btn-secondary !h-6 !px-2"
               >
-                Undo Revert
+                Undo revert
               </button>
             </div>
           </div>
@@ -4070,7 +4119,7 @@ export default function App() {
                   localStorage.setItem(STORAGE_SPLIT_RATIO, "50");
                 }}
                 title="Drag to resize · Double-click to reset 50/50"
-                className="w-1.5 shrink-0 bg-[#141822] hover:bg-[#5b8cff]/45 active:bg-[#5b8cff]/70 border-x border-[#1f2636] cursor-col-resize transition-colors"
+                className="w-px shrink-0 bg-line-medium hover:bg-accent/60 active:bg-accent cursor-col-resize transition-colors relative after:absolute after:inset-y-0 after:-inset-x-1.5 after:content-['']"
               />
               <div className="flex-1 min-w-0 overflow-hidden h-full">
                 <SplitPane
@@ -4172,14 +4221,14 @@ export default function App() {
                 e.stopPropagation();
                 handleDropChatOnPane("secondary", payload);
               }}
-              className={`absolute top-9 right-2 bottom-2 w-[32%] max-w-[320px] min-w-[160px] z-40 rounded-2xl border-2 border-dashed flex items-center justify-center transition-all ${
+              className={`absolute top-9 right-2 bottom-2 w-[32%] max-w-[320px] min-w-[160px] z-40 rounded-2xl border border-dashed flex items-center justify-center transition-all ${
                 splitDockDragOver
-                  ? "bg-violet-500/18 border-violet-400/85 text-violet-100 shadow-2xl shadow-violet-950/50"
-                  : "bg-[#0f1320]/70 border-violet-400/35 text-violet-200/80 backdrop-blur-[2px]"
+                  ? "bg-elevated/90 border-accent/25 text-ink"
+                  : "bg-panel/80 border-line-strong text-ink-2"
               }`}
             >
-              <div className="px-4 py-2 rounded-xl bg-[#131726]/90 border border-violet-400/30 text-[12px] font-medium text-center">
-                Drop here for Split View
+              <div className="text-[12px] text-center">
+                Drop here to open in split view
               </div>
             </div>
           )}
@@ -4299,10 +4348,6 @@ export default function App() {
         autoReviewLog={autoReviewLog}
         onRefreshAutoReviewLog={refreshAutoReviewLog}
         onClearAutoReviewLog={handleClearAutoReviewLog}
-        onLoadSubagentsConfig={() => getStudioApi(activeMachine).getSubagentsConfig()}
-        onSaveSubagentsConfig={(payload) =>
-          getStudioApi(activeMachine).updateSubagentsConfig(payload)
-        }
         onReloadAgents={async () => {
           if (activeDirectory) {
             await refreshMcpSkillsTelemetry(activeMachine, activeDirectory);
@@ -4314,7 +4359,7 @@ export default function App() {
 
       <RewindModal
         open={rewindOpen}
-        checkpoints={buildSessionCheckpoints(visibleMessages)}
+        checkpoints={rewindCheckpoints}
         hasReverted={revertedCount > 0}
         onClose={() => setRewindOpen(false)}
         onRewind={handleVisualRewind}

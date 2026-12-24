@@ -225,9 +225,9 @@ test("memoryBridge parses health JSON and numbered search results accurately", (
    Hash: abcdef1234567890
    Created: 2026-11-27T12:00:00Z [studio-for-opencode, infra]
 
-2. Single-writer rule for memory_db.db
+2. Single-writer rule for memory.db
    Hash: 0987654321fedcba
-   Created: 2026-11-26T09:15:00Z [memory-ai, safety]
+   Created: 2026-11-26T09:15:00Z [memory, safety]
 `;
   const items = parseMemorySearchOutput(searchRaw);
   assert.equal(items.length, 2);
@@ -235,7 +235,7 @@ test("memoryBridge parses health JSON and numbered search results accurately", (
   assert.equal(items[0].content_hash, "abcdef1234567890");
   assert.deepEqual(items[0].tags, ["studio-for-opencode", "infra"]);
   assert.equal(items[1].content_hash, "0987654321fedcba");
-  assert.deepEqual(items[1].tags, ["memory-ai", "safety"]);
+  assert.deepEqual(items[1].tags, ["memory", "safety"]);
 });
 
 test("TerminalManager spawns real PTY, streams output over SSE, resizes, and disposes", async () => {
@@ -312,7 +312,6 @@ test("subagents config loads defaults, switches quota presets, and preserves unr
           reviewer: { mode: "subagent", model: "opencode-go/glm-5.3", steps: 24 },
           tester: { mode: "subagent", model: "opencode-go/deepseek-v4.1-flash", steps: 24 },
           general: { mode: "subagent", model: "opencode-go/deepseek-v4.1-flash", steps: 28 },
-          "local-coder": { mode: "subagent", model: "opencode-go/deepseek-v4.1-flash", steps: 14 },
         },
       },
       null,
@@ -324,7 +323,7 @@ test("subagents config loads defaults, switches quota presets, and preserves unr
   try {
     const initial = getSubagentsConfig(fakeCfg);
     assert.equal(initial.activePreset, "opencode-go-smart");
-    assert.equal(initial.roles.length, 9);
+    assert.equal(initial.roles.length, 8);
     assert.equal(initial.roles.find((r) => r.id === "coder")?.toolsScope, "edit-shell");
     assert.equal(initial.roles.find((r) => r.id === "senior-coder")?.model, "opencode-go/deepseek-v4-pro");
 
@@ -341,6 +340,12 @@ test("subagents config loads defaults, switches quota presets, and preserves unr
     assert.equal(
       free.roles.find((r) => r.id === "explore")?.model,
       "opencode/deepseek-v4.1-flash-free"
+    );
+
+    const restored = updateSubagentsConfig(fakeCfg, { preset: "opencode-go-smart" });
+    assert.deepEqual(
+      restored.roles.filter((r) => r.model === "opencode-go/deepseek-v4.1-flash").map((r) => r.id).sort(),
+      ["coder", "explore", "general", "researcher", "tester"]
     );
 
     const custom = updateSubagentsConfig(fakeCfg, {
@@ -1108,4 +1113,59 @@ test("shouldPreserveUpstreamOnClientClose protects read-only cold init probes fr
   assert.equal(shouldPreserveUpstreamOnClientClose("GET", "/agent?directory=%2Ftmp"), true);
   assert.equal(shouldPreserveUpstreamOnClientClose("GET", "/event"), false);
   assert.equal(shouldPreserveUpstreamOnClientClose("POST", "/session/s1/prompt_async"), false);
+});
+
+test("subagent model overrides persist in state/subagent-models.json and reapply on portable config regeneration", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ocs-subagent-models-"));
+  try {
+    const stateDir = path.join(tmp, "state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const cfgPath = path.join(tmp, "opencode.test.json");
+    fs.writeFileSync(cfgPath, JSON.stringify({ agent: {} }), "utf8");
+    const fakeCfg = { opencodeConfigPath: cfgPath, stateDir };
+    const modelsPath = path.join(stateDir, "subagent-models.json");
+
+    updateSubagentsConfig(fakeCfg, { preset: "opencode-go-smart" });
+    assert.deepEqual(JSON.parse(fs.readFileSync(modelsPath, "utf8")), {});
+
+    updateSubagentsConfig(fakeCfg, {
+      updates: [{ id: "coder", model: "nano-gpt/qwen/coder" }],
+    });
+    assert.deepEqual(JSON.parse(fs.readFileSync(modelsPath, "utf8")), {
+      coder: "nano-gpt/qwen/coder",
+    });
+
+    updateSubagentsConfig(fakeCfg, {
+      updates: [{ id: "coder", model: "opencode-go/deepseek-v4.1-flash" }],
+    });
+    assert.deepEqual(JSON.parse(fs.readFileSync(modelsPath, "utf8")), {});
+
+    const root = path.join(tmp, "app");
+    fs.mkdirSync(path.join(root, "config"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "config", "opencode.portable.json"),
+      JSON.stringify({
+        agent: {
+          coder: { mode: "subagent", model: "opencode-go/deepseek-v4.1-flash" },
+        },
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(root, "config", "STUDIO_INSTRUCTIONS.portable.md"),
+      "instructions",
+      "utf8"
+    );
+    fs.writeFileSync(
+      modelsPath,
+      JSON.stringify({ coder: "nano-gpt/qwen/coder" }),
+      "utf8"
+    );
+    const runtimePath = preparePortableOpencodeConfig(root, stateDir);
+    const runtime = JSON.parse(fs.readFileSync(runtimePath, "utf8"));
+    assert.equal(runtime.agent.coder.mode, "subagent");
+    assert.equal(runtime.agent.coder.model, "nano-gpt/qwen/coder");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
