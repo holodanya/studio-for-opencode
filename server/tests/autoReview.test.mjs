@@ -18,7 +18,7 @@ test("evaluateHardSafetyPolicy immediately blocks protected projects, secrets, s
 
   const sqliteHit = evaluateHardSafetyPolicy({
     permission: "bash",
-    patterns: ["sqlite3 data/memory_db.db 'DELETE FROM notes'"],
+    patterns: ["sqlite3 data/memory.db 'DELETE FROM notes'"],
   });
   assert.equal(sqliteHit?.decision, "reject");
 

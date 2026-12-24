@@ -55,7 +55,20 @@ function resolveMemoryServerSpec(cfg: StudioConfig): MemoryServerSpec | null {
     >;
   }>(cfg.opencodeConfigPath, {});
 
-  const fromCfg = ocCfg?.mcp?.["memory-store"];
+  type McpEntry = { command?: string[]; cwd?: string; environment?: Record<string, string> };
+  const mcpEntries: Record<string, McpEntry> = ocCfg?.mcp || {};
+  const configuredName = process.env.STUDIO_MEMORY_MCP_NAME || "memory";
+  let fromCfg: McpEntry | undefined = mcpEntries[configuredName];
+  if (!fromCfg) {
+    // Fall back to any MCP server whose command basename is `memory`/`memory.exe`
+    // so existing setups keep working without requiring a specific entry name.
+    fromCfg = Object.values(mcpEntries).find((entry) => {
+      const cmd = Array.isArray(entry?.command) ? entry.command[0] : "";
+      if (!cmd) return false;
+      const base = path.basename(cmd).toLowerCase();
+      return base === "memory" || base === "memory.exe";
+    });
+  }
   if (fromCfg && Array.isArray(fromCfg.command) && fromCfg.command[0]) {
     const bin = fromCfg.command[0];
     if (!path.isAbsolute(bin) || fs.existsSync(bin)) {
@@ -79,8 +92,8 @@ function resolveMemoryServerSpec(cfg: StudioConfig): MemoryServerSpec | null {
     : path.join(home, ".local", "bin", "memory");
   if (!fs.existsSync(defaultBin)) return null;
 
-  const defaultDir = process.env.MEMORY_AI_DIR || path.join(home, "Memory");
-  const dbPath = path.join(defaultDir, "memory_db.db");
+  const defaultDir = process.env.STUDIO_MEMORY_DIR || path.join(home, ".local", "share", "opencode-memory");
+  const dbPath = path.join(defaultDir, "memory.db");
 
   return {
     command: defaultBin,
@@ -202,8 +215,8 @@ export function parseMemorySearchOutput(rawText: string): MemoryItem[] {
 }
 
 /**
- * Persistent stdio MCP client for `memory-store` (enforces single-writer safety:
- * Studio for OpenCode NEVER touches memory_db.db directly — all operations go through MCP).
+ * Persistent stdio MCP client for the configured memory MCP server (enforces single-writer safety:
+ * Studio for OpenCode NEVER touches memory.db directly — all operations go through MCP).
  */
 class MemoryMcpBridge {
   private proc: ChildProcessWithoutNullStreams | null = null;
@@ -238,7 +251,7 @@ class MemoryMcpBridge {
   private async ensureConnected(cfg: StudioConfig): Promise<void> {
     const spec = resolveMemoryServerSpec(cfg);
     if (!spec) {
-      throw new Error("memory-store MCP binary is not installed on this machine");
+      throw new Error("memory MCP server binary is not installed on this machine");
     }
     const nextKey = `${spec.command}|${spec.env.MCP_MEMORY_SQLITE_PATH || ""}`;
     if (this.proc && !this.proc.killed && this.specKey === nextKey && this.initPromise) {
@@ -289,7 +302,7 @@ class MemoryMcpBridge {
       if (this.proc === proc) {
         this.proc = null;
         this.initPromise = null;
-        this.rejectAll("memory-store MCP server exited");
+        this.rejectAll("memory MCP server exited");
       }
     });
 
@@ -297,7 +310,7 @@ class MemoryMcpBridge {
       if (this.proc === proc) {
         this.proc = null;
         this.initPromise = null;
-        this.rejectAll(`memory-store spawn error: ${err.message}`);
+        this.rejectAll(`memory MCP server spawn error: ${err.message}`);
       }
     });
 
@@ -324,13 +337,13 @@ class MemoryMcpBridge {
   private rpc(method: string, params: Record<string, unknown>, timeoutMs = 20_000): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!this.proc || this.proc.killed) {
-        reject(new Error("memory-store MCP process is not running"));
+        reject(new Error("memory MCP server process is not running"));
         return;
       }
       const id = this.nextId++;
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`memory-store RPC timed out (${method})`));
+        reject(new Error(`memory MCP server RPC timed out (${method})`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
@@ -353,7 +366,7 @@ class MemoryMcpBridge {
       .map((c) => c.text as string)
       .join("\n");
     if (res?.isError) {
-      throw new Error(text || `memory-store tool ${name} failed`);
+      throw new Error(text || `memory MCP server tool ${name} failed`);
     }
     return text;
   }
@@ -373,7 +386,7 @@ export async function getMemoryHealth(cfg: StudioConfig): Promise<MemoryHealthSu
     return {
       available: false,
       status: "unavailable",
-      message: err instanceof Error ? err.message : "memory-store unavailable",
+      message: err instanceof Error ? err.message : "memory MCP server unavailable",
       totalMemories: 0,
       missingEmbeddings: 0,
       embeddingModel: null,

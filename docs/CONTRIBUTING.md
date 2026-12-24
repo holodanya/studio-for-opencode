@@ -84,13 +84,15 @@ The project targets Windows, and development is done on Windows 10/11 x64.
 Never commit secrets or personal data, including:
 
 - `.env` files, API keys, tokens (`studio-token`, `opencode-go-pool.json`, etc.), credentials, cookies.
+- Local provider credentials or auth stores (including Command Code login state
+  or API keys).
 - Private keys (`id_rsa`, `id_ed25519`, certificates).
 - Personal paths, IP addresses, emails, usernames, or private MCP server
   configs.
 
 The portable build script runs a security check that fails the build if
-forbidden files (e.g. `studio-token`, `.env`, `opencode.studio.json`) are
-found in the bundle. Treat this check as authoritative.
+forbidden files (e.g. `studio-token`, `.env`, local private config overrides)
+are found in the bundle. Treat this check as authoritative.
 
 ## Adding a provider
 

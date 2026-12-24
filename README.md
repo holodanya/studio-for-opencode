@@ -39,8 +39,28 @@ data in a single folder that you can back up, move, or delete at any time.
 - **Zero dependencies** — the portable build needs no Node.js or Python.
 - **Built-in free models** — works immediately with free OpenCode models.
 - **Bring your own provider** — connect OpenAI, Anthropic, Google, Venice AI,
-  OpenRouter, OpenCode Go, or local models via LM Studio / OpenAI-compatible
-  endpoints (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+  OpenRouter, OpenCode Go, optional Command Code, or local models via LM Studio /
+  OpenAI-compatible endpoints (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+- **Optional Command Code provider** — sign in with CLI/browser login or a
+  Provider API key; models sync through the local gateway and route via the
+  loopback-only `/api/commandcode/v1` proxy, with a live quota card
+  (credits, 5-hour and weekly windows) when credentials are present.
+- **High-refresh UI** — a virtualized chat stream, LRU Markdown cache, and
+  batched session SSE events keep the interface smooth on 120 Hz / 280 Hz
+  displays.
+- **Subagent control** — eight subagent roles with a Subagents panel for
+  searching connected providers/models, grouped assignment, and local
+  per-machine overrides in `state/subagent-models.json`; background subagent
+  reports are reconciled with late-stop protection.
+- **Passive local-model guard** — Studio probes the LM Studio local
+  server/daemon on `http://127.0.0.1:1234` over HTTP first and never invokes its
+  CLI while the server/daemon is offline, avoiding an accidental background
+  service start.
+- **Obsidian design system** — monochrome Obsidian theme with bundled Geist and
+  JetBrains Mono fonts, improved dark contrast, and refined window chrome and
+  tab grab areas.
+- **Desktop smoothness** — GPU rasterization, zero-copy uploads, and smooth
+  scrolling flags, plus an optional `studioRoot` desktop preference override.
 - **OpenCode Go multi-subscription failover** — add multiple OpenCode Go keys
   for automatic failover on rate limits or quota thresholds, with per-model
   OpenAI/Anthropic/Google wire routing.

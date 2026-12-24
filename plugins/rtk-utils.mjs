@@ -62,7 +62,7 @@ export function rewriteCommandForRtk(command, rtkPath = DEFAULT_RTK_PATH) {
 
 const DESTRUCTIVE_SHELL_PATTERNS = [
   /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:\/|~|\$HOME|C:[\\/])/i,
-  /\bRemove-Item\b[^\n]*-Recurse[^\n]*-Force[^\n]*(?:C:[\\/]\s*$|C:[\\/]AI\s*$)/i,
+  /\bRemove-Item\b[^\n]*-Recurse[^\n]*-Force[^\n]*C:[\\/]\s*$/i,
   /\bgit\s+reset\s+--hard\b/i,
   /\bgit\s+push\s+--force\b/i,
   /\breg\s+(?:add|delete|import)\b/i,
@@ -72,7 +72,7 @@ const DESTRUCTIVE_SHELL_PATTERNS = [
 ];
 
 const DIRECT_SQLITE_WRITE_PATTERNS = [
-  /memory_db\.db(?:-wal|-shm)?/i,
+  /\bmemory\.db(?:-wal|-shm)?/i,
 ];
 
 const NON_FS_PLANNING_TOOLS = new Set(["todowrite", "todoread", "question"]);
@@ -109,14 +109,14 @@ export function evaluateSafetyGuard(toolName, args = {}) {
     }
   }
 
-  // 3. SQLite single-writer protection for Memory DB
+  // 3. SQLite single-writer protection for memory DB
   const isWriteTool = ["write", "edit", "patch", "multiedit", "apply_patch"].some((w) => tool.includes(w));
   if (isWriteTool) {
     for (const p of candidatePaths) {
       if (DIRECT_SQLITE_WRITE_PATTERNS.some((re) => re.test(p))) {
         return {
           allowed: false,
-          reason: "Blocked by safety-guard: direct writes to memory_db.db violate the single-writer rule. Use memory-store MCP instead.",
+          reason: "Blocked by safety-guard: direct writes to memory.db violate the single-writer rule. Use the configured memory MCP server instead.",
         };
       }
     }
@@ -143,11 +143,11 @@ export function evaluateSafetyGuard(toolName, args = {}) {
         };
       }
     }
-    // Block direct sqlite3/python writes to memory_db.db
+    // Block direct sqlite3/python writes to memory.db
     if (DIRECT_SQLITE_WRITE_PATTERNS.some((re) => re.test(cmd)) && /\b(INSERT|UPDATE|DELETE|DROP|ALTER|VACUUM|PRAGMA\s+journal_mode|>>|>|rm|del|Remove-Item)\b/i.test(cmd)) {
       return {
         allowed: false,
-        reason: "Blocked by safety-guard: direct mutation of memory_db.db via shell is forbidden.",
+        reason: "Blocked by safety-guard: direct mutation of memory.db via shell is forbidden.",
       };
     }
   }

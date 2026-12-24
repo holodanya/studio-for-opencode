@@ -136,7 +136,7 @@ test("Safety guard blocks protected projects, secrets, sqlite direct writes, and
   assert.equal(evaluateSafetyGuard("read", { filePath: "/home/auth.json" }).allowed, false);
   assert.equal(evaluateSafetyGuard("read", { filePath: "/repo/state/studio-token" }).allowed, false);
   assert.equal(
-    evaluateSafetyGuard("write", { filePath: "C:/work/data/memory_db.db" }).allowed,
+    evaluateSafetyGuard("write", { filePath: "C:/work/data/memory.db" }).allowed,
     false
   );
   assert.equal(

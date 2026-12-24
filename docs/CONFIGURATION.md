@@ -14,6 +14,7 @@ In a portable install, everything is relative to the folder containing
 | `data\state\studio-token` | The local auth token used by the studio. |
 | `data\state\session-prefs.json` | Per-chat preferences (agent mode, isolated Trust Mode, selected model). |
 | `data\state\opencode-go-pool.json` | Optional OpenCode Go multi-subscription key pool (masked in UI). |
+| `data\state\subagent-models.json` | Local per-machine model overrides for subagent roles. |
 | `logs\` | Studio and engine logs. |
 | `resources\studio\config\` | Bundled config templates (read-only, replaced on update). |
 | `resources\studio\engine\opencode.exe` | The bundled OpenCode engine binary. |
@@ -63,7 +64,8 @@ or from source.
 | `STUDIO_NO_SPAWN_ENGINE` | unset | Set to `1` to attach to an already-running engine. |
 | `STUDIO_BACKGROUND_SUBAGENTS` | `1` (enabled) | Set to `0` to disable async `background: true` subagents. |
 | `STUDIO_NANOGPT_FALLBACK` | `1` (enabled) | Set to `0` to disable NanoGPT subscription fallback when OpenCode Go keys are exhausted. |
-| `MEMORY_AI_DIR` | `%USERPROFILE%\\Memory` | Optional path to a local memory database directory. |
+| `CMD_API_KEY` | unset | Optional Command Code API key used only for the live quota probe when no stored credential exists. |
+| `STUDIO_MEMORY_DIR` | `%USERPROFILE%\\.local\\share\\opencode-memory` | Optional path to a local memory store directory (memory.db). |
 
 Advanced/optional (voice, queue, skills, Tailscale, peers): `STUDIO_SKILLS_DIR`,
 `STUDIO_RTK_PATH`, `STUDIO_CONTEXT_MODE_DIR`, `STUDIO_QUEUE_DIR`,
@@ -126,6 +128,46 @@ subscription key. Adding two or more keys automatically enables local failover:
   against the equivalent NanoGPT subscription model (tagged with
   `x-studio-fallback: nano-gpt`). HTTP `403` never falls back. Set
   `STUDIO_NANOGPT_FALLBACK=0` to disable.
+
+### Command Code (optional)
+
+Command Code is an opt-in provider configured from **Settings → Providers**:
+
+- Sign in with CLI/browser login (opens the provider's CLI `login` flow) or
+  paste a Provider API key. Credentials are stored in the OpenCode auth store
+  for the `commandcode` provider; keys are never written to the repository or
+  logs.
+- Model catalog sync runs through the local gateway:
+  `POST /api/studio/commandcode/sync` (login: `POST /api/studio/commandcode/login`)
+  and caches the compatible GOAT model list in
+  `data\state\commandcode-models.json` (portable) or
+  `state\commandcode-models.json` (dev).
+- Inference routes through the gateway's loopback-only proxy at
+  `/api/commandcode/v1` (non-loopback requests are rejected with `403`).
+- When credentials exist, Studio shows a live quota card with credits and the
+  5-hour / weekly quota windows. Set `CMD_API_KEY` to let the quota probe use an
+  API key when no stored credential is available.
+
+### Local LM Studio behavior
+
+Studio probes the LM Studio local server/daemon at `http://127.0.0.1:1234` over
+HTTP first. If the local server/daemon is offline, Studio does **not** invoke
+its CLI, so the probe never auto-starts a background service. Local model
+catalogs refresh automatically once the server/daemon comes online.
+
+### Subagent model overrides
+
+The Subagents panel assigns models per role from connected providers. Local
+overrides are stored in `data\state\subagent-models.json` (portable) or
+`state\subagent-models.json` (dev) as a role-to-model map, so each machine can
+keep its own assignments without touching bundled config.
+
+### Desktop preferences
+
+In `studio-desktop-prefs.json` inside the desktop app's user-data folder, the
+optional `studioRoot` string points the shell at a portable install root. The
+desktop shell enables GPU rasterization, zero-copy uploads, and smooth
+scrolling by default for high-refresh displays.
 
 ## Engine binary placement
 

@@ -172,11 +172,11 @@ export function evaluateHardSafetyPolicy(req: AutoReviewRequest): AutoReviewVerd
         durationMs: Date.now() - started,
       };
     }
-    if (/memory_db\.db(?:-wal|-shm)?/i.test(s)) {
+    if (/\bmemory\.db(?:-wal|-shm)?/i.test(s)) {
       return {
         decision: "reject",
         risk: "high",
-        reason: "Blocked by safety policy: direct access to memory_db.db is forbidden",
+        reason: "Blocked by safety policy: direct access to memory.db is forbidden",
         source: "policy",
         durationMs: Date.now() - started,
       };
@@ -229,7 +229,7 @@ function isPathInsideRoot(candidate: string, root: string): boolean {
 /**
  * Deterministic 0ms fast-approve for safe non-destructive orchestration actions
  * AFTER `evaluateHardSafetyPolicy` has already ruled out protected projects,
- * secrets, memory_db.db, and destructive commands.
+ * secrets, memory.db, and destructive commands.
  */
 export function evaluateFastSafePolicy(
   cfg: Pick<StudioConfig, "projectsRoot" | "allowedRoots">,

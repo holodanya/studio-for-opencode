@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Obsidian design system** (`ui/DESIGN_SYSTEM.md`, `ui/src/index.css`,
+  `ui/src/lib/appearance.ts`): monochrome Obsidian theme, bundled Geist and
+  JetBrains Mono fonts, improved dark contrast, and refined window chrome and
+  tab grab areas.
+- **High-refresh UI pipeline** (`ui/src/lib/chatVirtual.ts`,
+  `ui/src/lib/markdownCache.ts`, `ui/src/lib/eventBatcher.ts`): virtualized chat
+  stream (`@tanstack/react-virtual`), LRU Markdown cache, and batched session
+  SSE events for smooth 120 Hz / 280 Hz displays.
+- **Optional Command Code provider** (`server/src/commandCode.ts`,
+  `server/src/commandCodeProxy.ts`, `plugins/commandcode.js`): CLI/browser login
+  or Provider API key, GOAT model catalog synced through the local gateway,
+  loopback-only `/api/commandcode/v1` proxy, live quota card (credits, 5-hour
+  and weekly windows) when credentials exist, and optional `CMD_API_KEY`
+  environment variable for the quota probe.
+- **Subagents panel** (`ui/src/components/SubagentsPanel.tsx`,
+  `ui/src/lib/subagentProviders.ts`): eight subagent roles (retired the legacy
+  `nano-coder` role), connected-provider/model search, grouped assignment, and
+  local per-machine overrides in `state/subagent-models.json`.
+- **Background subagent reconciliation** (`ui/src/lib/subagentTelemetry.ts`,
+  `ui/src/lib/subagentWatchdog.ts`): reconciled reports and late-stop
+  protection for background subagents.
+- **Passive local-model guard** (`server/src/lmsCompat.ts`,
+  `server/tests/lmsPassiveGuard.test.mjs`): probes the LM Studio local
+  server/daemon on `http://127.0.0.1:1234` over HTTP first and does not invoke
+  its CLI while the server/daemon is offline, avoiding an accidental background
+  service start.
+- **Desktop rendering preferences** (`desktop/src/main.ts`): GPU rasterization,
+  zero-copy, and smooth scrolling switches, plus an optional `studioRoot`
+  desktop preference override.
+
 ## [0.1.0-beta.3] — 2026-12-05
 
 ### Added

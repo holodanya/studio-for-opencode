@@ -23,11 +23,11 @@ test("resolveAutoReviewOutcome auto-rejects escalated verdicts with actionable f
     durationMs: 320,
   };
 
-  const legacy = resolveAutoReviewOutcome(askVerdict, "auto-reject");
-  assert.equal(legacy.action, "reject");
-  if (legacy.action === "reject") {
-    assert.ok(legacy.feedback.includes("Command modifies files outside workspace"));
-    assert.ok(legacy.feedback.includes("adjust your approach safely"));
+  const autoRejectOutcome = resolveAutoReviewOutcome(askVerdict, "auto-reject");
+  assert.equal(autoRejectOutcome.action, "reject");
+  if (autoRejectOutcome.action === "reject") {
+    assert.ok(autoRejectOutcome.feedback.includes("Command modifies files outside workspace"));
+    assert.ok(autoRejectOutcome.feedback.includes("adjust your approach safely"));
   }
 
   const manual = resolveAutoReviewOutcome(askVerdict, "escalate");

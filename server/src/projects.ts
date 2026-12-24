@@ -249,7 +249,7 @@ export async function listWorkspaceProjects(cfg: StudioConfig): Promise<ProjectI
     discovered.map((item) => inspectProjectDir(item.fullPath, item.displayName, item.custom))
   );
 
-  const featuredOrder = ["LegacyEnd", "MobileApp", "DemoApp", "studio-for-opencode"];
+  const featuredOrder = ["studio-for-opencode"];
   results.sort((a, b) => {
     const ai = featuredOrder.indexOf(a.name);
     const bi = featuredOrder.indexOf(b.name);

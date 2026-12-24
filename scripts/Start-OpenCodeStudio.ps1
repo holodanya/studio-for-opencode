@@ -42,7 +42,7 @@ if (-not $alreadyUp) {
   $errLog = Join-Path $logsDir 'studio-stderr.log'
 
   # Launch completely detached via WMI/CIM Win32_Process so no stdout/stderr
-  # handles are inherited by caller shells or BackgroundRunner.
+  # handles are inherited by caller shells or background launchers.
   $cmdLine = "cmd.exe /c `"set STUDIO_PORT=$Port&& set OPENCODE_PORT=$EnginePort&& ${configCmdPart}node.exe `"$serverEntry`" 1>`"$outLog`" 2>`"$errLog`"`""
   # ShowWindow=0: without it the console (Windows Terminal) window stays open next to Studio.
   $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }

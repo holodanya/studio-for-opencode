@@ -268,7 +268,7 @@ test("tools catalog requests the correct directory URL", async () => {
   assert.equal(calls.length, 1);
   assert.equal(
     calls[0].url,
-    "/api/studio/tools-catalog?directory=C%3A%5CAI%5Cproj%20with%20space"
+    "/api/studio/tools-catalog?directory=C%3A%5CProjects%5Cproj%20with%20space"
   );
   assert.equal(calls[0].init.method, undefined, "catalog is a GET");
 });

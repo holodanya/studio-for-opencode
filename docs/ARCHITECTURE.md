@@ -37,10 +37,15 @@ communicate, and how the portable bundle is laid out.
    `data\state`, manages idle-safe serialized per-directory engine reloads
    (`EngineReloadScheduler`), isolates per-chat `Full Access` approvals via SSE
    (`SessionTrustApprover`), hosts the local OpenCode Go failover proxy
-   (`/api/opencode-go/*`), and spawns/monitors the engine.
+   (`/api/opencode-go/*`) and the optional loopback-only Command Code proxy
+   (`/api/commandcode/v1`), runs the passive LM Studio HTTP probe, and
+   spawns/monitors the engine.
 3. **Web UI** (`ui/`) — the React front end. It renders split-view chats,
-   per-chat agent/trust controls, a pinned background workers dock, terminal
-   (xterm), quotas, and settings screens. Built with Vite into static assets.
+   per-chat agent/trust controls, a virtualized chat stream with an LRU Markdown
+   cache and batched session SSE events, a Subagents panel with per-machine
+   model overrides in `state/subagent-models.json`, a pinned background workers
+   dock, terminal (xterm), quotas, and settings screens. Built with Vite into
+   static assets.
 4. **OpenCode engine** — the upstream `opencode.exe` (v1.19.6) run as a
    subprocess. It performs the actual model work (free built-in models and any
    configured providers).
@@ -55,8 +60,12 @@ communicate, and how the portable bundle is laid out.
    `127.0.0.1:4096`.
 3. The user's prompt goes from the UI → gateway → engine.
 4. The engine talks to the selected provider (built-in free models, a cloud
-   provider, or a local model endpoint) and streams the response back.
-5. The gateway writes logs to `logs\` and persists state/tokens to `data\state`.
+   provider, or a local model endpoint) and streams the response back. Optional
+   Command Code traffic passes through the gateway's loopback-only
+   `/api/commandcode/v1` proxy; local LM Studio catalogs are probed over HTTP
+   first so an offline server/daemon is never started by a CLI call.
+5. The gateway writes logs to `logs\` and persists state/tokens to `data\state`
+   (including local subagent model overrides in `state/subagent-models.json`).
 
 ## Process lifecycle
 
