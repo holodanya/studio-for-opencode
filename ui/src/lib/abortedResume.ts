@@ -277,6 +277,41 @@ export function analyzeInterruptedTurn(
   };
 }
 
+function mightBeInterruptedAssistantTurn(bundle: OcMessageBundle): boolean {
+  if (bundle.info.role !== "assistant") return false;
+  if (isCompactionAssistantMessage(bundle)) return false;
+  if (bundle.info.error) return true;
+  if (bundle.info.finish && /abort|cancel|interrupt/i.test(String(bundle.info.finish))) {
+    return true;
+  }
+  for (let i = bundle.parts.length - 1; i >= 0; i--) {
+    const p = bundle.parts[i];
+    if (p.type === "tool" && p.state.status === "error") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Pre-computes interrupted turn summaries ONCE per messages update, skipping
+ * healthy turns in O(1) so scrolling and streaming never run O(N²) scans.
+ */
+export function buildInterruptedSummaryMap(
+  messages: OcMessageBundle[]
+): Map<string, InterruptedTurnSummary> {
+  const map = new Map<string, InterruptedTurnSummary>();
+  for (let i = 0; i < messages.length; i++) {
+    const bundle = messages[i];
+    if (!mightBeInterruptedAssistantTurn(bundle)) continue;
+    const summary = analyzeInterruptedTurn(messages, i);
+    if (summary) {
+      map.set(bundle.info.id, summary);
+    }
+  }
+  return map;
+}
+
 /**
  * Builds a context-aware continuation payload so the agent resumes right where
  * the aborted turn stopped without repeating completed work.

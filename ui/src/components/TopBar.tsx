@@ -118,7 +118,7 @@ const TRUST_OPTIONS: Array<{
   },
 ];
 
-export const TopBar: React.FC<TopBarProps> = ({
+export const TopBar: React.FC<TopBarProps> = React.memo(({
   sidebarOpen,
   onOpenSidebar,
   inspectorOpen,
@@ -202,18 +202,18 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header
-      className={`@container h-12 shrink-0 px-3 bg-[#101217] border-b border-[#1f2430] flex items-center justify-between gap-2 app-drag ${
-        isMacDesktop && !sidebarOpen ? "pl-[78px]" : ""
-      } ${isWinDesktop && !inspectorOpen ? "pr-[140px]" : ""}`}
+      className={`@container h-11 shrink-0 px-2.5 bg-panel border-b border-line flex items-center justify-between gap-6 app-drag ${
+        isMacDesktop && !sidebarOpen ? "pl-[86px]" : ""
+      } ${isWinDesktop && !inspectorOpen ? "pr-[148px]" : ""}`}
     >
       {/* Left: Model + Agent + Classic Segmented Trust Pill */}
-      <div className="flex items-center gap-1.5 min-w-0 flex-1 app-no-drag">
+      <div className="flex items-center gap-1.5 min-w-0 flex-1">
         {!sidebarOpen && (
           <button
             type="button"
             onClick={onOpenSidebar}
             title={`Expand sidebar (${formatShortcut("mod+B")})`}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
+            className="tb-icon"
           >
             <PanelLeftOpen className="w-4 h-4" />
           </button>
@@ -231,7 +231,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
 
         {/* Custom Dark-Glass Agent Mode Selector (zero native OS select popups) */}
-        <div className={`relative hidden shrink-0 ${splitOpen ? "" : "@[440px]:block"}`}>
+        <div className={`relative hidden shrink-0 ${splitOpen ? "" : "@[500px]:block"}`}>
           <button
             type="button"
             onClick={() => {
@@ -240,27 +240,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               setAgentMenuOpen(next);
             }}
             title="Orchestrator: pure parallel conductor (forces subagents) · Build: direct edits + subagents · Plan: read-only (Shift+Tab)"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11.5px] font-medium transition-colors cursor-pointer ${
-              selectedAgent === "orchestrator"
-                ? "bg-cyan-500/18 border-cyan-400/50 text-cyan-100"
-                : selectedAgent === "plan"
-                  ? "bg-indigo-500/20 border-indigo-400/50 text-indigo-100"
-                  : "bg-[#141821] border-[#242a38] text-slate-200 hover:border-[#344058]"
-            }`}
+            className={`tb-btn ${agentMenuOpen ? "is-active" : ""}`}
           >
-            <Bot
-              className={`w-3.5 h-3.5 shrink-0 ${
-                selectedAgent === "orchestrator" ? "text-cyan-300" : "text-[#7aa2ff]"
-              }`}
-            />
-            <span className="max-w-[96px] truncate">{activeAgentLabel}</span>
-            <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+            <Bot className="w-3.5 h-3.5 shrink-0 text-ink-3" />
+            <span className="hidden @[910px]:inline max-w-[96px] truncate text-ink">{activeAgentLabel}</span>
+            <ChevronDown className="w-3 h-3 text-ink-4 shrink-0" />
           </button>
 
           {agentMenuOpen && (
             <>
-              <div className="fixed inset-0 z-[9990]" onClick={closeAllMenus} />
-              <div className="absolute left-0 top-full mt-1.5 z-[9991] w-[265px] rounded-2xl border border-[#283147] bg-[#10141d] shadow-2xl shadow-black/80 p-1.5 space-y-0.5">
+              <div className="fixed inset-0 z-[9990] app-no-drag" onClick={closeAllMenus} />
+              <div className="menu absolute left-0 top-full mt-1.5 z-[9991] w-[272px] space-y-px">
                 {agentList.map((a) => {
                   const isSel = selectedAgent === a.name;
                   const label =
@@ -285,17 +275,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                         onSelectAgent(a.name);
                         closeAllMenus();
                       }}
-                      className={`w-full flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                        isSel
-                          ? "bg-[#1c2539] text-white"
-                          : "text-slate-300 hover:bg-white/[0.05] hover:text-white"
-                      }`}
+                      className={`menu-item !items-start ${isSel ? "is-selected" : ""}`}
                     >
                       <div className="min-w-0">
-                        <div className="text-[12px] font-medium">{label}</div>
-                        <div className="text-[10.5px] text-slate-400">{sub}</div>
+                        <div className="text-[12px] font-medium text-ink">{label}</div>
+                        <div className="text-meta leading-[15px] text-ink-3 mt-0.5">{sub}</div>
                       </div>
-                      {isSel && <Check className="w-3.5 h-3.5 text-[#7aa2ff] mt-0.5 shrink-0" />}
+                      {isSel && <Check className="w-3.5 h-3.5 text-ink mt-0.5 shrink-0" />}
                     </button>
                   );
                 })}
@@ -306,7 +292,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Classic 3-state Segmented Trust Mode Pill on normal/wide TopBar */}
         <div
-          className={`hidden items-center p-0.5 rounded-xl bg-[#0d1016] border border-[#232938] text-[11.5px] shrink-0 whitespace-nowrap`}
+          className={`hidden items-center p-0.5 rounded-xl bg-panel border border-line-medium text-[11.5px] shrink-0 whitespace-nowrap`}
           title="Trust mode: Ask = manual confirmation · Auto-Review = AI subagent reviews edits & commands · Full Access = runs autonomously"
         >
           <button
@@ -315,8 +301,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Ask: manually confirm every file edit & shell command"
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-medium whitespace-nowrap transition-colors cursor-pointer ${
               trustMode === "ask"
-                ? "bg-slate-700/60 text-slate-100 shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-zinc-700/60 text-zinc-100 shadow-sm"
+                : "text-ink-2 hover:text-zinc-200"
             }`}
           >
             <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
@@ -328,8 +314,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Auto-Review: AI subagent reviews commands — auto-approves safe work and auto-cancels unsafe ones with feedback"
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-medium whitespace-nowrap transition-colors cursor-pointer ${
               trustMode === "auto-review"
-                ? "bg-[#1c263b] text-[#9cb9ff] shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-active text-accent-pale shadow-sm"
+                : "text-ink-2 hover:text-zinc-200"
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -342,8 +328,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Full Access: auto-approves all edits & shell commands without review"
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-medium whitespace-nowrap transition-colors cursor-pointer ${
               trustMode === "full-access"
-                ? "bg-amber-500/20 text-amber-300 shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-white/[0.04] text-warn shadow-sm"
+                : "text-ink-2 hover:text-zinc-200"
             }`}
           >
             <Zap className="w-3.5 h-3.5 shrink-0" />
@@ -353,7 +339,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         {/* Sleek Custom Dark-Glass Trust Mode Popover on narrower viewports (< 820px) — zero native OS select */}
-        <div className={`relative hidden shrink-0 ${splitOpen ? "" : "@[540px]:block"}`}>
+        <div className={`relative hidden shrink-0 ${splitOpen ? "" : "@[500px]:block"}`}>
           <button
             type="button"
             onClick={() => {
@@ -361,31 +347,26 @@ export const TopBar: React.FC<TopBarProps> = ({
               closeAllMenus();
               setTrustMenuOpen(next);
             }}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[11.5px] font-medium transition-colors cursor-pointer ${
-              trustMode === "full-access"
-                ? "bg-amber-500/15 border-amber-500/35 text-amber-200"
-                : trustMode === "auto-review"
-                  ? "bg-[#172033] border-[#31456d] text-[#9cb9ff]"
-                  : "bg-[#141821] border-[#242a38] text-slate-200"
-            }`}
+            title="Trust mode: who approves edits and shell commands"
+            className={`tb-btn ${trustMenuOpen ? "is-active" : ""}`}
           >
             {trustMode === "ask" ? (
-              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-ink-3" />
             ) : trustMode === "auto-review" ? (
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-ink-3" />
             ) : (
-              <Zap className="w-3.5 h-3.5 shrink-0" />
+              <Zap className="w-3.5 h-3.5 shrink-0 text-warn" />
             )}
-            <span>
+            <span className="hidden @[740px]:inline text-ink">
               {trustMode === "ask" ? "Ask" : trustMode === "auto-review" ? "Auto" : "Full"}
             </span>
-            <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+            <ChevronDown className="w-3 h-3 text-ink-4 shrink-0" />
           </button>
 
           {trustMenuOpen && (
             <>
-              <div className="fixed inset-0 z-[9990]" onClick={closeAllMenus} />
-              <div className="absolute left-0 top-full mt-1.5 z-[9991] w-[250px] rounded-2xl border border-[#283147] bg-[#10141d] shadow-2xl shadow-black/80 p-1.5 space-y-0.5">
+              <div className="fixed inset-0 z-[9990] app-no-drag" onClick={closeAllMenus} />
+              <div className="menu absolute left-0 top-full mt-1.5 z-[9991] w-[272px] space-y-px">
                 {TRUST_OPTIONS.map((opt) => {
                   const isSel = trustMode === opt.id;
                   return (
@@ -396,26 +377,22 @@ export const TopBar: React.FC<TopBarProps> = ({
                         onChangeTrustMode(opt.id);
                         closeAllMenus();
                       }}
-                      className={`w-full flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                        isSel
-                          ? "bg-[#1c2539] text-white"
-                          : "text-slate-300 hover:bg-white/[0.05] hover:text-white"
-                      }`}
+                      className={`menu-item !items-start ${isSel ? "is-selected" : ""}`}
                     >
                       <div className="min-w-0">
-                        <div className="text-[12px] font-medium flex items-center gap-1.5">
+                        <div className="text-[12px] font-medium text-ink flex items-center gap-1.5">
                           {opt.id === "ask" ? (
-                            <ShieldAlert className="w-3.5 h-3.5 text-slate-300" />
+                            <ShieldAlert className="w-3.5 h-3.5 text-ink-3" />
                           ) : opt.id === "auto-review" ? (
-                            <ShieldCheck className="w-3.5 h-3.5 text-[#9cb9ff]" />
+                            <ShieldCheck className="w-3.5 h-3.5 text-ink-3" />
                           ) : (
-                            <Zap className="w-3.5 h-3.5 text-amber-300" />
+                            <Zap className="w-3.5 h-3.5 text-warn" />
                           )}
                           <span>{opt.fullLabel}</span>
                         </div>
-                        <div className="text-[10.5px] text-slate-400 mt-0.5">{opt.desc}</div>
+                        <div className="text-meta leading-[15px] text-ink-3 mt-0.5">{opt.desc}</div>
                       </div>
-                      {isSel && <Check className="w-3.5 h-3.5 text-[#7aa2ff] mt-0.5 shrink-0" />}
+                      {isSel && <Check className="w-3.5 h-3.5 text-ink mt-0.5 shrink-0" />}
                     </button>
                   );
                 })}
@@ -437,14 +414,14 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
 
         {splitOpen && (
-          <span className="hidden @[480px]:inline-flex items-center gap-1 ml-0.5 px-2 py-0.5 rounded-lg bg-violet-500/10 border border-violet-400/25 text-[11px] font-mono text-violet-200/90 shrink-0 whitespace-nowrap">
-            Split View
+          <span className="hidden @[480px]:inline-flex items-center ml-1 text-[12px] text-ink-3 shrink-0 whitespace-nowrap">
+            Split view
           </span>
         )}
       </div>
 
       {/* Right: Context + Project + Single Actions Menu + 3 Layout Toggles */}
-      <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
+      <div className="flex items-center gap-1 shrink-0">
         {!splitOpen && (
           <>
             <ContextReasoningPill
@@ -473,7 +450,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={onSwapSplit}
             title="Swap left and right chats"
-            className="p-1.5 rounded-xl border bg-[#141821] border-[#242a38] text-slate-400 hover:text-white transition-colors cursor-pointer"
+            className="tb-icon"
           >
             <ArrowLeftRight className="w-4 h-4" />
           </button>
@@ -489,21 +466,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               setMenuOpen(next);
             }}
             title="Harness tools, Rewind, Worktrees, Search & Export"
-            className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
-              menuOpen
-                ? "bg-[#1a2236] border-[#3d5488] text-white"
-                : "bg-[#141821] border-[#242a38] text-slate-400 hover:text-white"
-            }`}
+            className={`tb-icon ${menuOpen ? "is-active" : ""}`}
           >
             <MoreHorizontal className="w-4 h-4" />
           </button>
 
           {menuOpen && (
             <>
-              <div className="fixed inset-0 z-[9990]" onClick={closeAllMenus} />
-              <div className="fixed top-12 right-4 z-[9991] w-[264px] rounded-2xl border border-[#283147] bg-[#10141d] shadow-2xl shadow-black/80 p-1.5 space-y-0.5 text-[12px]">
-                <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider font-semibold text-slate-500">
-                  Harness &amp; Workflow
+              <div className="fixed inset-0 z-[9990] app-no-drag" onClick={closeAllMenus} />
+              <div className="menu fixed top-11 right-3 z-[9991] w-[264px] space-y-px text-[12px]">
+                <div className="menu-label">
+                  Workflow
                 </div>
                 <button
                   type="button"
@@ -511,13 +484,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                     onSelectAgent(selectedAgent === "plan" ? "orchestrator" : "plan");
                     closeAllMenus();
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.06] cursor-pointer text-left"
+                  className="menu-item"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <Shield className="w-3.5 h-3.5 text-indigo-300" />
-                    {selectedAgent === "plan" ? "Switch to Orchestrator" : "Plan Mode (Read-Only)"}
+                    <Shield className="w-3.5 h-3.5 text-ink-3" />
+                    {selectedAgent === "plan" ? "Switch to Orchestrator" : "Plan mode (read-only)"}
                   </span>
-                  <kbd className="text-[10px] font-mono text-slate-500">Shift+Tab</kbd>
+                  <kbd className="text-meta font-mono text-ink-4">Shift+Tab</kbd>
                 </button>
                 <button
                   type="button"
@@ -525,11 +498,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                     onToggleInspector("harness");
                     closeAllMenus();
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.06] cursor-pointer text-left"
+                  className="menu-item"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <Webhook className="w-3.5 h-3.5 text-[#7aa2ff]" />
-                    Hooks, Rules, LSP &amp; BG
+                    <Webhook className="w-3.5 h-3.5 text-ink-3" />
+                    Hooks, rules, LSP and background tasks
                   </span>
                 </button>
                 <button
@@ -538,11 +511,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                     onToggleInspector("files");
                     closeAllMenus();
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.06] cursor-pointer text-left"
+                  className="menu-item"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <GitBranch className="w-3.5 h-3.5 text-emerald-300" />
-                    Git Diff &amp; Worktrees
+                    <GitBranch className="w-3.5 h-3.5 text-ink-3" />
+                    Git diff and worktrees
                   </span>
                 </button>
                 {hasMessages && onOpenRewind && (
@@ -552,19 +525,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                       onOpenRewind();
                       closeAllMenus();
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.06] cursor-pointer text-left"
+                    className="menu-item"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <History className="w-3.5 h-3.5 text-amber-300" />
-                      Checkpoint Rewind
+                      <History className="w-3.5 h-3.5 text-ink-3" />
+                      Rewind to checkpoint
                     </span>
-                    <kbd className="text-[10px] font-mono text-slate-500">Esc×2</kbd>
+                    <kbd className="text-meta font-mono text-ink-4">Esc×2</kbd>
                   </button>
                 )}
 
-                <div className="my-1 border-t border-[#1e2535]" />
-                <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider font-semibold text-slate-500">
-                  Chat &amp; Actions
+                <div className="menu-sep" />
+                <div className="menu-label">
+                  Chat
                 </div>
                 {onOpenCommandPalette && (
                   <button
@@ -573,13 +546,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                       onOpenCommandPalette();
                       closeAllMenus();
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.06] cursor-pointer text-left"
+                    className="menu-item"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <Command className="w-3.5 h-3.5 text-slate-400" />
-                      Command Palette
+                      <Command className="w-3.5 h-3.5 text-ink-3" />
+                      Command palette
                     </span>
-                    <kbd className="text-[10px] font-mono text-slate-500">{formatShortcut("mod+K")}</kbd>
+                    <kbd className="text-meta font-mono text-ink-4">{formatShortcut("mod+K")}</kbd>
                   </button>
                 )}
                 {hasMessages && onToggleChatSearch && (
@@ -589,15 +562,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                       onToggleChatSearch();
                       closeAllMenus();
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] cursor-pointer text-left ${
-                      chatSearchOpen ? "text-[#9cb9ff]" : "text-slate-200"
-                    }`}
+                    className={`menu-item ${chatSearchOpen ? "is-selected" : ""}`}
                   >
                     <span className="inline-flex items-center gap-2">
-                      <Search className="w-3.5 h-3.5 text-slate-400" />
-                      Find in Chat
+                      <Search className="w-3.5 h-3.5 text-ink-3" />
+                      Find in chat
                     </span>
-                    <kbd className="text-[10px] font-mono text-slate-500">{formatShortcut("mod+F")}</kbd>
+                    <kbd className="text-meta font-mono text-ink-4">{formatShortcut("mod+F")}</kbd>
                   </button>
                 )}
                 {hasMessages && onExportMarkdown && (
@@ -607,11 +578,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                       onExportMarkdown();
                       closeAllMenus();
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.06] cursor-pointer text-left"
+                    className="menu-item"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <Download className="w-3.5 h-3.5 text-slate-400" />
-                      Export Markdown (.md)
+                      <Download className="w-3.5 h-3.5 text-ink-3" />
+                      Export as Markdown
                     </span>
                   </button>
                 )}
@@ -629,11 +600,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 ? `Hide terminal (${formatShortcut("mod+`")})`
                 : `Open integrated terminal (${formatShortcut("mod+`")})`
             }
-            className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
-              terminalOpen
-                ? "bg-[#1a2236] border-[#3d5488] text-[#9cb9ff]"
-                : "bg-[#141821] border-[#242a38] text-slate-400 hover:text-white"
-            }`}
+            className={`tb-icon ${terminalOpen ? "is-active" : ""}`}
           >
             <Terminal className="w-4 h-4" />
           </button>
@@ -647,11 +614,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               ? `Close split view (${formatShortcut("mod+\\")})`
               : `Split view — 2 parallel chats (${formatShortcut("mod+\\")})`
           }
-          className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
-            splitOpen
-              ? "bg-violet-500/20 border-violet-400/40 text-violet-200"
-              : "bg-[#141821] border-[#242a38] text-slate-400 hover:text-white"
-          }`}
+          className={`tb-icon ${splitOpen ? "is-active" : ""}`}
         >
           <Columns2 className="w-4 h-4" />
         </button>
@@ -660,11 +623,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           onClick={() => onToggleInspector()}
           title={inspectorOpen ? "Close inspector" : "Open inspector (Diffs / Worktrees / Harness / Tools)"}
-          className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
-            inspectorOpen
-              ? "bg-[#1a2132] border-[#313e59] text-[#8ab0ff]"
-              : "bg-[#141821] border-[#242a38] text-slate-400 hover:text-white"
-          }`}
+          className={`tb-icon ${inspectorOpen ? "is-active" : ""}`}
         >
           {inspectorOpen ? (
             <PanelRightClose className="w-4 h-4" />
@@ -675,4 +634,6 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
     </header>
   );
-};
+});
+
+TopBar.displayName = "TopBar";

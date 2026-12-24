@@ -43,6 +43,7 @@ import { useSessionEvents } from "../hooks/useSessionEvents";
 import {
   applySubagentLiveEvent,
   buildBackgroundCancelNotice,
+  confirmBackgroundCancel,
   collectChildSessionLabels,
 } from "../lib/subagentTelemetry";
 import {
@@ -1410,6 +1411,158 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
     ]
   );
 
+  const visiblePaneMessages = useMemo(
+    () => filterMessagesForSession(messages, sessionId),
+    [messages, sessionId]
+  );
+
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+  const onSessionListChangedRef = useRef(onSessionListChanged);
+  onSessionListChangedRef.current = onSessionListChanged;
+  const onChangeTargetRef = useRef(onChangeTarget);
+  onChangeTargetRef.current = onChangeTarget;
+
+  const handlePaneReplyPermission = useCallback(
+    async (id: string, reply: "once" | "always" | "reject", msg?: string) => {
+      const { machine: m, directory: d } = targetRef.current;
+      if (!d) return;
+      manuallyRepliedPermIdsRef.current.add(id);
+      await getOcApi(m).replyPermission(d, id, reply, msg);
+      setPermissions((prev) => prev.filter((p) => p.id !== id));
+      setPermissionReviews((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    },
+    []
+  );
+
+  const handlePaneReplyQuestion = useCallback(async (id: string, answers: string[][]) => {
+    const { machine: m, directory: d } = targetRef.current;
+    if (!d) return;
+    await getOcApi(m).replyQuestion(d, id, answers);
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+  }, []);
+
+  const handlePaneRejectQuestion = useCallback(async (id: string) => {
+    const { machine: m, directory: d } = targetRef.current;
+    if (!d) return;
+    await getOcApi(m).rejectQuestion(d, id);
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+  }, []);
+
+  const handlePaneForkAt = useCallback(async (messageId: string) => {
+    const { machine: m, directory: d, sessionId: sid } = targetRef.current;
+    if (!d || !sid) return;
+    try {
+      const forked = await getOcApi(m).forkSession(d, sid, messageId);
+      onSessionListChangedRef.current(m, d, forked);
+      onChangeTargetRef.current({ machine: m, directory: d, sessionId: forked.id });
+      showToastRef.current("Forked chat in right pane");
+    } catch (e) {
+      showToastRef.current(e instanceof Error ? e.message : "Fork failed");
+    }
+  }, []);
+
+  const handlePaneRevertTo = useCallback(async (messageId: string) => {
+    const { machine: m, directory: d, sessionId: sid } = targetRef.current;
+    if (!d || !sid) return;
+    try {
+      await getOcApi(m).revertSession(d, sid, messageId);
+      const refreshed = await getOcApi(m).listMessages(d, sid);
+      setMessages(refreshed);
+      showToastRef.current("Reverted message in right pane");
+    } catch (e) {
+      showToastRef.current(e instanceof Error ? e.message : "Revert failed");
+    }
+  }, []);
+
+  const handlePaneQuickPrompt = useCallback((prompt: string) => {
+    void handleSendRef.current(prompt, []);
+  }, []);
+
+  const handlePaneLoadChildTrace = useCallback(async (childSessionId: string) => {
+    const { machine: m, directory: d } = targetRef.current;
+    if (!d) return [];
+    return getOcApi(m).listMessages(d, childSessionId);
+  }, []);
+
+  const handlePaneAbortSubagent = useCallback((childSessionId: string, reason?: string) => {
+    const { machine: noticeMachine, directory: noticeDirectory } = targetRef.current;
+    if (!noticeDirectory) return;
+    void getOcApi(noticeMachine)
+      .abortSession(noticeDirectory, childSessionId)
+      .then(async () => {
+        const notice = buildBackgroundCancelNotice(messagesRef.current, childSessionId, reason);
+        if (notice) {
+          try {
+            const noticeIdentity: ChatToolsIdentity = {
+              machine: noticeMachine,
+              directory: noticeDirectory,
+              sessionId: notice.parentSessionId,
+            };
+            const noticeToken = toolsControllerRef.current.activeToken(noticeIdentity);
+            const prepared = await toolsControllerRef.current.prepareForSend(
+              noticeIdentity,
+              () =>
+                getStudioApi(noticeMachine)
+                  .getSessionPrefs(notice.parentSessionId)
+                  .then((r) => r?.prefs ?? null),
+              () => getStudioApi(noticeMachine).getToolsCatalog(noticeDirectory)
+            );
+            const noticeTools = normalizeChatToolsPreferences(prepared.preferences);
+            if (isRestrictiveToolsPreset(noticeTools.toolsPreset) && !prepared.catalog) {
+              throw new Error(
+                "Tool catalog unavailable — refusing to send an unfiltered wake-up notice"
+              );
+            }
+            if (prepared.catalog && toolsControllerRef.current.isCurrent(noticeToken)) {
+              bumpTools();
+            }
+            const shouldNotify = await confirmBackgroundCancel(notice, childSessionId, (parentId) =>
+              getOcApi(noticeMachine).listMessages(noticeDirectory, parentId)
+            );
+            if (!shouldNotify) {
+              showToastRef.current("Subagent already finished");
+              return;
+            }
+            await getOcApi(noticeMachine).sendPromptAsync(
+              noticeDirectory,
+              notice.parentSessionId,
+              {
+                agent: notice.agent,
+                model: notice.model,
+                variant: notice.variant,
+                parts: [{ type: "text", text: notice.text, synthetic: true }],
+                chatTools: toChatToolsPayload(noticeTools, prepared.catalog),
+              }
+            );
+          } catch {
+            // Fail closed
+          }
+        }
+        showToastRef.current(
+          reason
+            ? `Watchdog stopped subagent: ${reason}`
+            : "Stopped subagent in right pane"
+        );
+      })
+      .catch(() => {});
+  }, [bumpTools]);
+
+  const handlePaneCycleWatchdogMode = useCallback(() => {
+    setWatchdogMode((cur) => {
+      const next = nextWatchdogMode(cur);
+      saveWatchdogMode(next);
+      showToastRef.current(`Subagent Watchdog: ${next}`);
+      return next;
+    });
+  }, []);
+
   return (
     <section
       onMouseDown={onFocus}
@@ -1448,18 +1601,18 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           void composerRef.current?.attachFromDataTransfer(e.dataTransfer);
         }
       }}
-      className={`h-full min-w-0 overflow-hidden flex flex-col bg-[#0b0c0f] relative border-t-2 transition-colors ${
+      className={`h-full min-w-0 overflow-hidden flex flex-col bg-canvas relative border-t transition-colors ${
         paneDragOver
-          ? "border-t-violet-400 ring-1 ring-inset ring-violet-400/45"
+          ? "border-t-accent ring-1 ring-inset ring-line-strong"
           : focused
-            ? "border-t-violet-400/90"
+            ? "border-t-accent"
             : "border-t-transparent"
       }`}
     >
       {paneFileDragOver && (
-        <div className="absolute inset-2 z-50 rounded-2xl border-2 border-dashed border-violet-400/80 bg-[#0b0e18]/75 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
-          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#131826]/95 border border-violet-400/45 shadow-2xl text-violet-200 text-[13px] font-medium">
-            <ImagePlus className="w-4 h-4 text-violet-300" />
+        <div className="absolute inset-2 z-50 rounded-2xl border border-dashed border-line-strong bg-canvas/80 flex items-center justify-center pointer-events-none">
+          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-elevated border border-line-medium shadow-xl text-ink text-[13px]">
+            <ImagePlus className="w-4 h-4 text-ink-3" />
             <span>Drop image or file to attach</span>
           </div>
         </div>
@@ -1482,14 +1635,10 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       />
 
       {/* Symmetric h-11 pane header matching the left pane pixel-for-pixel */}
-      <div className="@container h-11 shrink-0 px-2 bg-[#0f1219] border-b border-[#1d2331] flex items-center justify-between gap-1.5 overflow-hidden">
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+      <div className="app-drag @container min-h-11 py-1 shrink-0 px-2 bg-panel border-b border-line flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-auto">
           <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              focused
-                ? "bg-violet-400 shadow-[0_0_6px_rgba(167,139,250,0.9)]"
-                : "bg-slate-600"
-            }`}
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${focused ? "bg-accent" : "bg-ink-4"}`}
             title={focused ? "Focused pane (sidebar clicks open here)" : "Click pane to focus"}
           />
           <ChatModeControls
@@ -1574,7 +1723,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
             type="button"
             onClick={onClose}
             title={`Close split view (${formatShortcut("mod+\\")})`}
-            className="p-1 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0"
+            className="p-1 rounded-lg text-ink-2 hover:text-err hover:bg-white/[0.04] cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1582,7 +1731,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       </div>
 
       <ChatStream
-        messages={filterMessagesForSession(messages, sessionId)}
+        messages={visiblePaneMessages}
         isLoading={messagesLoading}
         isBusy={isBusy}
         isCompacting={isPaneCompacting}
@@ -1606,127 +1755,22 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         permissions={activePermissions}
         permissionReviews={permissionReviews}
         questions={activeQuestions}
-        onReplyPermission={async (id, reply, msg) => {
-          if (!directory) return;
-          manuallyRepliedPermIdsRef.current.add(id);
-          await getOcApi(machine).replyPermission(directory, id, reply, msg);
-          setPermissions((prev) => prev.filter((p) => p.id !== id));
-          setPermissionReviews((prev) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-        }}
-        onReplyQuestion={async (id, answers) => {
-          if (!directory) return;
-          await getOcApi(machine).replyQuestion(directory, id, answers);
-          setQuestions((prev) => prev.filter((q) => q.id !== id));
-        }}
-        onRejectQuestion={async (id) => {
-          if (!directory) return;
-          await getOcApi(machine).rejectQuestion(directory, id);
-          setQuestions((prev) => prev.filter((q) => q.id !== id));
-        }}
-        onForkAt={async (messageId) => {
-          if (!directory || !sessionId) return;
-          try {
-            const forked = await getOcApi(machine).forkSession(directory, sessionId, messageId);
-            onSessionListChanged(machine, directory, forked);
-            onChangeTarget({ machine, directory, sessionId: forked.id });
-            showToast("Forked chat in right pane");
-          } catch (e) {
-            showToast(e instanceof Error ? e.message : "Fork failed");
-          }
-        }}
-        onRevertTo={async (messageId) => {
-          if (!directory || !sessionId) return;
-          try {
-            await getOcApi(machine).revertSession(directory, sessionId, messageId);
-            const refreshed = await getOcApi(machine).listMessages(directory, sessionId);
-            setMessages(refreshed);
-            showToast("Reverted message in right pane");
-          } catch (e) {
-            showToast(e instanceof Error ? e.message : "Revert failed");
-          }
-        }}
-        onQuickPrompt={(prompt) => void handleSend(prompt, [])}
+        onReplyPermission={handlePaneReplyPermission}
+        onReplyQuestion={handlePaneReplyQuestion}
+        onRejectQuestion={handlePaneRejectQuestion}
+        onForkAt={handlePaneForkAt}
+        onRevertTo={handlePaneRevertTo}
+        onQuickPrompt={handlePaneQuickPrompt}
         onContinueInterrupted={handleContinueInterrupted}
         wasRecentlyAborted={Boolean(sessionId && lastAbortedSessionId === sessionId)}
         searchOpen={searchOpen}
         onCloseSearch={onCloseSearch}
         agents={agents}
         subagentLiveById={subagentLiveById}
-        onLoadChildTrace={async (childSessionId) => {
-          if (!directory) return [];
-          return getOcApi(machine).listMessages(directory, childSessionId);
-        }}
-        onAbortSubagent={(childSessionId, reason) => {
-          const noticeMachine = machine;
-          const noticeDirectory = directory;
-          if (!noticeDirectory) return;
-          void getOcApi(noticeMachine)
-            .abortSession(noticeDirectory, childSessionId)
-            .then(async () => {
-              // Background child: the engine sends no notice on cancel — wake the orchestrator ourselves.
-              const notice = buildBackgroundCancelNotice(messages, childSessionId, reason);
-              if (notice) {
-                try {
-                  const noticeIdentity: ChatToolsIdentity = {
-                    machine: noticeMachine,
-                    directory: noticeDirectory,
-                    sessionId: notice.parentSessionId,
-                  };
-                  const noticeToken = toolsControllerRef.current.activeToken(noticeIdentity);
-                  const prepared = await toolsControllerRef.current.prepareForSend(
-                    noticeIdentity,
-                    () =>
-                      getStudioApi(noticeMachine)
-                        .getSessionPrefs(notice.parentSessionId)
-                        .then((r) => r?.prefs ?? null),
-                    () => getStudioApi(noticeMachine).getToolsCatalog(noticeDirectory)
-                  );
-                  const noticeTools = normalizeChatToolsPreferences(prepared.preferences);
-                  if (isRestrictiveToolsPreset(noticeTools.toolsPreset) && !prepared.catalog) {
-                    throw new Error(
-                      "Tool catalog unavailable — refusing to send an unfiltered wake-up notice"
-                    );
-                  }
-                  if (prepared.catalog && toolsControllerRef.current.isCurrent(noticeToken)) {
-                    bumpTools();
-                  }
-                  await getOcApi(noticeMachine).sendPromptAsync(
-                    noticeDirectory,
-                    notice.parentSessionId,
-                    {
-                      agent: notice.agent,
-                      model: notice.model,
-                      variant: notice.variant,
-                      parts: [{ type: "text", text: notice.text, synthetic: true }],
-                      chatTools: toChatToolsPayload(noticeTools, prepared.catalog),
-                    }
-                  );
-                } catch {
-                  // Never fail open: if tools prefs/catalog cannot be resolved, skip the
-                  // synthetic wake-up rather than running with all tools enabled.
-                }
-              }
-              showToast(
-                reason
-                  ? `Watchdog stopped subagent: ${reason}`
-                  : "Stopped subagent in right pane"
-              );
-            })
-            .catch(() => {});
-        }}
+        onLoadChildTrace={handlePaneLoadChildTrace}
+        onAbortSubagent={handlePaneAbortSubagent}
         watchdogMode={watchdogMode}
-        onCycleWatchdogMode={() => {
-          setWatchdogMode((cur) => {
-            const next = nextWatchdogMode(cur);
-            saveWatchdogMode(next);
-            showToast(`Subagent Watchdog: ${next}`);
-            return next;
-          });
-        }}
+        onCycleWatchdogMode={handlePaneCycleWatchdogMode}
       />
 
       <Composer

@@ -1,10 +1,11 @@
-import React, { useMemo, useRef, useEffect } from "react";
+import React, { useCallback, useMemo } from "react";
 import { Marked } from "marked";
 import hljs from "highlight.js";
 import {
   balanceStreamingMarkdown,
   splitStableMarkdownBlocks,
 } from "../lib/markdownBlocks";
+import { settledMarkdownHtmlCache } from "../lib/markdownCache";
 
 function escapeHtml(str: string): string {
   return str
@@ -23,7 +24,7 @@ function createMarked(fastHighlightOnly: boolean): Marked {
         const language = (lang || "").trim().split(/\s+/)[0] || "";
         let highlighted = escapeHtml(text);
         try {
-          if (language && hljs.getLanguage(language)) {
+          if (language && hljs.getLanguage(language) && (!fastHighlightOnly || text.length < 24000)) {
             highlighted = hljs.highlight(text, { language }).value;
           } else if (!fastHighlightOnly && text.length < 24000) {
             highlighted = hljs.highlightAuto(text).value;
@@ -32,10 +33,10 @@ function createMarked(fastHighlightOnly: boolean): Marked {
           highlighted = escapeHtml(text);
         }
         const label = escapeHtml(language || "code");
-        return `<div class="code-block-wrap relative group my-3.5 rounded-xl border border-[#222836] bg-[#0c0f16] overflow-hidden">
-          <div class="flex items-center justify-between px-3 py-1.5 bg-[#121620] border-b border-[#1d2331] text-[11px] text-[#8b95a7] font-mono">
+        return `<div class="code-block-wrap relative group my-3.5 rounded-xl border border-line bg-code overflow-hidden">
+          <div class="flex items-center justify-between h-8 pl-3.5 pr-1.5 border-b border-line text-meta text-ink-3 font-mono">
             <span>${label}</span>
-            <button type="button" data-copy-code="1" class="px-2 py-0.5 rounded-md bg-[#1a2030] hover:bg-[#263047] text-[#cbd5e1] transition-colors cursor-pointer">Copy</button>
+            <button type="button" data-copy-code="1" class="h-6 px-2 rounded-md font-sans text-ink-3 hover:bg-white/[0.06] hover:text-ink transition-colors cursor-pointer">Copy</button>
           </div>
           <pre class="!m-0 !border-0 !rounded-none"><code class="hljs">${highlighted}</code></pre>
         </div>`;
@@ -52,13 +53,23 @@ function createMarked(fastHighlightOnly: boolean): Marked {
 const fullMarked = createMarked(false);
 const streamMarked = createMarked(true);
 
+function parseSettledBlock(block: string): string {
+  try {
+    return fullMarked.parse(block || "") as string;
+  } catch {
+    return `<pre>${escapeHtml(block || "")}</pre>`;
+  }
+}
+
 const MarkdownBlock: React.FC<{ block: string; streamingTail?: boolean }> = React.memo(
   ({ block, streamingTail = false }) => {
     const html = useMemo(() => {
-      const source = streamingTail ? balanceStreamingMarkdown(block) : block;
-      const parser = streamingTail ? streamMarked : fullMarked;
+      if (!streamingTail) {
+        return settledMarkdownHtmlCache.getOrCompute(block || "", parseSettledBlock);
+      }
+      const source = balanceStreamingMarkdown(block);
       try {
-        return parser.parse(source || "") as string;
+        return streamMarked.parse(source || "") as string;
       } catch {
         return `<pre>${escapeHtml(source || "")}</pre>`;
       }
@@ -82,32 +93,26 @@ interface MarkdownViewProps {
 
 export const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
   ({ text, isStreaming = false }) => {
-    const containerRef = useRef<HTMLDivElement>(null);
-
     const blocks = useMemo(() => splitStableMarkdownBlocks(text || ""), [text]);
 
-    useEffect(() => {
-      const el = containerRef.current;
-      if (!el) return;
-      const onClick = (e: MouseEvent) => {
-        const target = e.target as HTMLElement | null;
-        const btn = target?.closest<HTMLButtonElement>("button[data-copy-code]");
-        if (!btn) return;
-        const code = btn.closest(".code-block-wrap")?.querySelector("code")?.textContent || "";
-        navigator.clipboard?.writeText(code).then(() => {
-          btn.textContent = "Copied";
-          setTimeout(() => {
-            btn.textContent = "Copy";
-          }, 1400);
-        });
-      };
-      el.addEventListener("click", onClick);
-      return () => el.removeEventListener("click", onClick);
+    // React delegated click handler avoids attaching/detaching native DOM listeners
+    // when virtualized messages mount and unmount rapidly at 120Hz/280Hz.
+    const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest<HTMLButtonElement>("button[data-copy-code]");
+      if (!btn) return;
+      const code = btn.closest(".code-block-wrap")?.querySelector("code")?.textContent || "";
+      navigator.clipboard?.writeText(code).then(() => {
+        btn.textContent = "Copied";
+        window.setTimeout(() => {
+          btn.textContent = "Copy";
+        }, 1400);
+      });
     }, []);
 
     return (
       <div
-        ref={containerRef}
+        onClick={handleClick}
         className={`studio-markdown ${isStreaming ? "is-streaming" : ""}`}
       >
         {blocks.map((block, idx) => {
