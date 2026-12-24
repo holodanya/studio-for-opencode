@@ -20,8 +20,16 @@ import { buildSplashHtml } from "./splash";
 const DEFAULT_HOST_URL =
   process.env.OPENCODE_STUDIO_URL || "http://127.0.0.1:4097";
 
+// Enable GPU-accelerated rasterization, zero-copy uploads, and native smooth
+// scrolling so Electron stays locked to 120Hz (macOS ProMotion) and 280Hz
+// (Windows DWM) VSync without disabling frame pacing.
+app.commandLine.appendSwitch("enable-gpu-rasterization");
+app.commandLine.appendSwitch("enable-zero-copy");
+app.commandLine.appendSwitch("enable-smooth-scrolling");
+
 interface DesktopPrefs {
   hostUrl: string;
+  studioRoot?: string;
   bounds?: { width: number; height: number; x?: number; y?: number; maximized?: boolean };
 }
 
@@ -44,6 +52,10 @@ function loadPrefs(): DesktopPrefs {
         typeof parsed.hostUrl === "string" && /^https?:\/\//i.test(parsed.hostUrl)
           ? parsed.hostUrl.replace(/\/+$/, "")
           : DEFAULT_HOST_URL,
+      studioRoot:
+        typeof parsed.studioRoot === "string" && parsed.studioRoot.trim()
+          ? parsed.studioRoot.trim()
+          : undefined,
       bounds: parsed.bounds,
     };
   } catch {
@@ -88,6 +100,7 @@ async function checkStudioHealth(
 function findLocalStudioRoot(): string | null {
   const candidates = [
     process.env.OPENCODE_STUDIO_ROOT,
+    prefs.studioRoot,
     // Packaged portable/standalone bundle inside Electron's resources/studio/
     path.join(process.resourcesPath, "studio"),
     path.resolve(__dirname, "..", ".."),

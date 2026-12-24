@@ -265,7 +265,7 @@ export function buildLmStudioProviderConfig(
   }
   return {
     npm: "@ai-sdk/openai-compatible",
-    name: platform === "darwin" ? "LM Studio (Mac / LM Studio)" : "LM Studio (Local GPU)",
+    name: platform === "darwin" ? "LM Studio (Mac / Remote)" : "LM Studio (Local GPU)",
     env: ["LM_API_TOKEN"],
     options: {
       baseURL: `http://127.0.0.1:${studioPort}/api/lms-compat/v1`,
@@ -282,6 +282,15 @@ export interface SyncLocalProvidersOptions {
   stabilityMs?: number;
   /** How long a removed model id is ignored before pruning (default 10m; 0 = immediate). */
   removalGraceMs?: number;
+  /** Optional probe hooks for deterministic unit tests. */
+  deps?: {
+    fetchHttpModels?: (
+      baseUrl: string,
+      token?: string
+    ) => Promise<{ online: boolean; models: string[]; note?: string }>;
+    listLoaded?: () => Promise<LmsLoadedItem[]>;
+    listCatalog?: () => Promise<LmsCatalogEntry[]>;
+  };
 }
 
 let pendingLmStudioSignature: string | null = null;
@@ -293,9 +302,10 @@ const lmStudioMissingSince = new Map<string, number>();
  * Pure whitelist resolver (unit-tested).
  *
  * The `lms ls` catalog is the source of truth for additions, and the previous
- * whitelist is unioned in so a catalog that transiently omits an id (LM Studio
- * peers) never shrinks the provider. If the CLI is unavailable, fall back to
- * the HTTP catalog and keep the previous whitelist so churn never shrinks it.
+ * whitelist is unioned in so a catalog that transiently omits an id (transient
+ * remote LM Studio peers) never shrinks the provider. If the CLI is unavailable,
+ * fall back to the HTTP catalog and keep the previous whitelist so churn never
+ * shrinks it.
  */
 export function resolveLmStudioWhitelist(input: {
   catalogIds: string[];
@@ -395,7 +405,7 @@ function readPreviousLmStudioState(provider: unknown): {
  * flips the provider between two different shapes on every 15s tick. Loaded
  * context lengths are applied when a model is loaded and kept sticky after it
  * is unloaded. Catalog changes must survive two consecutive observations before
- * being written, which damps transient LM Studio / autonomous peer churn.
+ * being written, which damps transient remote LM Studio peer churn.
  */
 export async function syncLocalProvidersIntoConfig(
   cfg: StudioConfig,
@@ -403,11 +413,18 @@ export async function syncLocalProvidersIntoConfig(
 ): Promise<LocalModelDiscovery> {
   const run = async (): Promise<LocalModelDiscovery> => {
     const lmsToken = process.env.LM_API_TOKEN || undefined;
-    const [lmsHttp, lmsLoaded, lmsCatalog] = await Promise.all([
-      fetchOpenAiModels("http://127.0.0.1:1234/v1", lmsToken),
-      listLmsLoadedModels(),
-      listLmsCatalogModels(),
-    ]);
+    const fetchHttp = opts.deps?.fetchHttpModels ?? fetchOpenAiModels;
+    const listLoaded = opts.deps?.listLoaded ?? listLmsLoadedModels;
+    const listCatalog = opts.deps?.listCatalog ?? listLmsCatalogModels;
+
+    // CRITICAL: Probe HTTP :1234 passively FIRST before touching `lms` / `lms.exe`.
+    // On Windows, invoking `lms.exe` when no local LM Studio server/daemon is running
+    // can auto-start the LM Studio background service — even when OpenCode Studio is
+    // launched standalone in Studio-only / minimal (0 VRAM) mode.
+    const lmsHttp = await fetchHttp("http://127.0.0.1:1234/v1", lmsToken);
+    const [lmsLoaded, lmsCatalog] = lmsHttp.online
+      ? await Promise.all([listLoaded(), listCatalog()])
+      : [[], []];
 
     const loadedIds = lmsLoaded.map((m) => m.id);
     const loadedMeta = new Map(lmsLoaded.map((m) => [m.id, m]));
@@ -443,8 +460,8 @@ export async function syncLocalProvidersIntoConfig(
     const previous = readPreviousLmStudioState(ocConfig.provider["lmstudio"]);
 
     // Stable source of truth: downloaded chat models (`lms ls`) + anything
-    // currently loaded. Removals are graced so LM Studio flapping cannot shrink
-    // the provider; if the lms CLI is unavailable, keep the previous list.
+    // currently loaded. Removals are graced so LM Studio remote link flapping
+    // cannot shrink the provider; if the lms CLI is unavailable, keep the previous list.
     const presentIds = uniqueStrings([...catalogIds, ...loadedIds, ...lmsHttp.models]);
     const gracedPrevious =
       catalogIds.length === 0

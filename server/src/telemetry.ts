@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { StudioConfig, readJsonSafe } from "./config.js";
+import { resolveLmsBinary } from "./providers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -114,45 +115,62 @@ try {
   }
 }
 
-async function probeLmStudio(): Promise<TelemetrySnapshot["lmStudio"]> {
+export async function probeLmStudio(deps?: {
+  fetchFn?: typeof fetch;
+  execLmsPs?: () => Promise<string>;
+}): Promise<TelemetrySnapshot["lmStudio"]> {
   const loadedModels: Array<{ id: string; sizeGb?: number; contextLength?: number }> = [];
-  let online = false;
+  const doFetch = deps?.fetchFn ?? fetch;
 
-  // Try lms ps --json first (works cleanly even when LM_API_TOKEN is required for HTTP)
-  const lmsBin = process.platform === "win32" ? "lms.exe" : "lms";
+  // CRITICAL: Passive HTTP check FIRST — NEVER invoke `lms` / `lms.exe` unless
+  // the local LM Studio server/daemon is already listening on :1234, because
+  // `lms.exe` can auto-start the LM Studio background service when no local server is running.
+  let online = false;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 1200);
   try {
-    const { stdout } = await execFileAsync(lmsBin, ["ps", "--json"], {
-      timeout: 2500,
-      windowsHide: true,
-    });
+    const res = await doFetch("http://127.0.0.1:1234/v1/models", { signal: ctrl.signal });
+    if (res.status === 200 || res.status === 401 || res.status === 403) {
+      online = true;
+    }
+  } catch {
+    online = false;
+  } finally {
+    clearTimeout(t);
+  }
+
+  if (!online) {
+    return { online: false, loadedModels };
+  }
+
+  try {
+    const stdout = deps?.execLmsPs
+      ? await deps.execLmsPs()
+      : (
+          await execFileAsync(resolveLmsBinary(), ["ps", "--json"], {
+            timeout: 2500,
+            windowsHide: true,
+          })
+        ).stdout;
     const parsed = JSON.parse(stdout);
     if (Array.isArray(parsed)) {
-      online = true;
       for (const m of parsed) {
         const id = m?.identifier || m?.modelKey || m?.path;
         if (typeof id === "string" && id) {
           loadedModels.push({
             id,
-            sizeGb: typeof m?.sizeBytes === "number" ? Math.round((m.sizeBytes / 1e9) * 10) / 10 : undefined,
-            contextLength: typeof m?.contextLength === "number" ? m.contextLength : undefined,
+            sizeGb:
+              typeof m?.sizeBytes === "number"
+                ? Math.round((m.sizeBytes / 1e9) * 10) / 10
+                : undefined,
+            contextLength:
+              typeof m?.contextLength === "number" ? m.contextLength : undefined,
           });
         }
       }
     }
   } catch {
-    // Fallback TCP/HTTP check
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 1200);
-    try {
-      const res = await fetch("http://127.0.0.1:1234/v1/models", { signal: ctrl.signal });
-      if (res.status === 200 || res.status === 401 || res.status === 403) {
-        online = true;
-      }
-    } catch {
-      online = false;
-    } finally {
-      clearTimeout(t);
-    }
+    // HTTP server is live; lms CLI metadata is optional
   }
 
   return { online, loadedModels };
