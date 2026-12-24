@@ -1,0 +1,46 @@
+{
+  "_comment": "Example template for custom model providers. Copy this file, rename it to custom-providers.json, and adjust the entries below. In a portable install the live file lives in data\\state\\custom-providers.json. API keys are NOT stored here: enter them in the app (Settings -> Providers) and they are kept securely in the OpenCode auth store.",
+  "providers": {
+    "lmstudio-local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "LM Studio (local)",
+      "options": {
+        "baseURL": "http://127.0.0.1:1234/v1"
+      },
+      "whitelist": ["local-model"],
+      "models": {
+        "local-model": {
+          "name": "Local Model",
+          "limit": {
+            "context": 128000,
+            "output": 16384
+          }
+        }
+      }
+    },
+    "my-cloud-provider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Cloud Provider",
+      "options": {
+        "baseURL": "https://api.example.com/v1"
+      },
+      "whitelist": ["model-a", "model-b"],
+      "models": {
+        "model-a": {
+          "name": "Model A",
+          "limit": {
+            "context": 128000,
+            "output": 16384
+          }
+        },
+        "model-b": {
+          "name": "Model B",
+          "limit": {
+            "context": 128000,
+            "output": 16384
+          }
+        }
+      }
+    }
+  }
+}

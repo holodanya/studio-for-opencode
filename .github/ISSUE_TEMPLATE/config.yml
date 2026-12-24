@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/holodanya/studio-for-opencode/security/advisories/new
+    about: Report security issues privately — never post tokens, API keys, or vulnerabilities publicly.

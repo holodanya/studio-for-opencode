@@ -1,0 +1,628 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+
+/* =====================================================================
+   Studio for OpenCode — Obsidian design tokens
+   The CSS custom properties below are the single source of truth.
+   `lib/appearance.ts` overwrites them at runtime for the active theme;
+   the values here are the Obsidian defaults (see ui/DESIGN_SYSTEM.md).
+   ===================================================================== */
+@layer base {
+  :root {
+    color-scheme: dark;
+
+    /* Surfaces — true neutral, no blue tint */
+    --bg-canvas-deep: #070708;
+    --bg-canvas: #09090b;
+    --bg-sidebar: #101012;
+    --bg-panel: #101012;
+    --bg-surface: #141416;
+    --bg-card: #141416;
+    --bg-elevated: #1b1b1e;
+    --bg-active: #222226;
+    --code-bg: #0c0c0e;
+    --inline-code-bg: #1b1b1e;
+
+    /* Hairlines */
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-medium: rgba(255, 255, 255, 0.13);
+    --border-strong: rgba(255, 255, 255, 0.22);
+
+    /* Type */
+    --text-primary: #fafafa;
+    --text-prose: #e4e4e7;
+    --text-secondary: #c2c6d0;
+    --text-muted: #adb3c0;
+    --text-subtle: #9aa3b5;
+
+    /* Accent */
+    --accent: #92bbff;
+    --accent-hover: #afcdff;
+    --accent-bright: #accbff;
+    --accent-pale: #c9dfff;
+    --accent-fg: #09090b;
+    --accent-rgb: 146, 187, 255;
+    --accent-soft: rgba(var(--accent-rgb), 0.1);
+    --accent-soft-hover: rgba(var(--accent-rgb), 0.15);
+    --accent-border: rgba(var(--accent-rgb), 0.22);
+
+    /* Semantic — tiny marks only (dots, diff lines, critical alerts) */
+    --ok: #34d399;
+    --err: #f87171;
+    --warn: #fbbf24;
+
+    --focus-ring: var(--accent-bright);
+
+    --studio-chat-max-w: 800px;
+    --studio-font-size: 15px;
+    --studio-msg-gap: 1.5rem;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: auto;
+    font-feature-settings: "ss01", "cv11";
+  }
+
+  ::selection {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-feature-settings: "liga" 0, "calt" 0;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+  }
+
+  /* One focus treatment everywhere: a crisp 1px ring, keyboard only. */
+  :focus-visible {
+    outline: 1px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [contenteditable]:focus-visible {
+    outline: none;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition-duration: 120ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 1ms !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+/* Tailwind utilities generated from the tokens: bg-surface, border-line,
+   text-ink-3, bg-accent/15 … Components use these, never raw hexes. */
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-canvas-deep: var(--bg-canvas-deep);
+  --color-sidebar: var(--bg-sidebar);
+  --color-panel: var(--bg-panel);
+  --color-surface: var(--bg-surface);
+  --color-card: var(--bg-card);
+  --color-elevated: var(--bg-elevated);
+  --color-active: var(--bg-active);
+  --color-code: var(--code-bg);
+
+  --color-line: var(--border-subtle);
+  --color-line-medium: var(--border-medium);
+  --color-line-strong: var(--border-strong);
+
+  --color-ink: var(--text-primary);
+  --color-prose: var(--text-prose);
+  --color-ink-2: var(--text-secondary);
+  --color-ink-3: var(--text-muted);
+  --color-ink-4: var(--text-subtle);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-bright: var(--accent-bright);
+  --color-accent-pale: var(--accent-pale);
+  --color-accent-fg: var(--accent-fg);
+
+  --color-cache: #c8b4fa;
+  --color-cost: #f1c48b;
+  --color-ok: var(--ok);
+  --color-err: var(--err);
+  --color-warn: var(--warn);
+}
+
+@theme {
+  --text-caption: 11px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-caption--line-height: 14px;
+  --font-sans: "Geist Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono", "Cascadia Code",
+    ui-monospace, Menlo, monospace;
+
+  /* Compact, architectural radii */
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 12px;
+  --radius-3xl: 12px;
+
+  /* Elevation is a hairline plus one tight, neutral shadow. No halos. */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-xl: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-2xl: 0 16px 48px rgba(0, 0, 0, 0.6);
+
+  --default-transition-duration: 120ms;
+}
+
+/* Shared chrome patterns (see ui/DESIGN_SYSTEM.md §6). Utilities on the
+   element still win, so one-off tweaks stay possible. */
+@layer components {
+  /* Toolbar control: every picker and pill in the top bar is 28px tall. */
+  .tb-btn {
+    @apply inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-2 text-[12px] font-medium whitespace-nowrap text-ink-2 transition-colors hover:border-line-medium hover:bg-elevated hover:text-ink;
+  }
+  .tb-btn.is-active {
+    @apply border-accent/25 bg-accent/10 text-accent-bright;
+  }
+  .tb-icon {
+    @apply inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-white/[0.06] hover:text-ink;
+  }
+  .tb-icon.is-active {
+    @apply bg-accent/10 text-accent-bright;
+  }
+  /* Popover / menu */
+  .menu {
+    @apply rounded-2xl border border-line-medium bg-surface p-1 shadow-xl;
+  }
+  .menu-item {
+    @apply flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-ink-2 transition-colors hover:bg-elevated hover:text-ink;
+  }
+  .menu-item.is-selected {
+    @apply bg-accent/10 text-accent-bright;
+  }
+  .menu-label {
+    @apply px-2 pt-1.5 pb-1 text-meta font-normal text-ink-3;
+  }
+  .menu-sep {
+    @apply my-1 border-t border-line;
+  }
+  /* Buttons */
+  .btn-primary {
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium whitespace-nowrap text-accent-fg transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-secondary {
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line-medium px-3 text-[12px] font-medium whitespace-nowrap text-ink-2 transition-colors hover:border-line-strong hover:bg-elevated hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-ghost {
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors hover:bg-white/[0.06] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .field {
+    @apply h-8 w-full rounded-lg border border-line-medium bg-canvas px-2.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-4 focus:border-line-strong;
+  }
+  .badge {
+    @apply inline-flex items-center rounded-md border border-line px-1.5 text-meta leading-[16px] text-ink-2;
+  }
+}
+
+/* Corner style presets (Settings → Appearance) */
+:root[data-radius="sharp"] {
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 4px;
+  --radius-2xl: 6px;
+  --radius-3xl: 6px;
+}
+:root[data-radius="pill"] {
+  --radius-md: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 18px;
+}
+
+/* Native desktop window drag regions (Electron macOS/Windows) */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-drag :is(button, input, select, textarea, a, [role="button"], [draggable="true"], .menu),
+.app-no-drag,
+[data-chat-dragging] .app-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Scrollbars: thin, neutral, visible only as a hairline thumb */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Hide horizontal scrollbar on compact tab strips while keeping wheel/trackpad scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Message flow & streaming caret */
+@keyframes msgReveal {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes caretPulse {
+  0%,
+  100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.animate-msg-reveal {
+  animation: msgReveal 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-animations="off"] .animate-msg-reveal {
+  animation: none !important;
+}
+[data-animations="off"] .studio-markdown.is-streaming .md-block-streaming > p:last-child::after,
+[data-animations="off"] .studio-markdown.is-streaming .md-block-streaming > ul:last-child > li:last-child::after,
+[data-animations="off"] .studio-markdown.is-streaming .md-block-streaming > ol:last-child > li:last-child::after,
+[data-animations="off"] .studio-markdown.is-streaming .md-block-streaming > h1:last-child::after,
+[data-animations="off"] .studio-markdown.is-streaming .md-block-streaming > h2:last-child::after,
+[data-animations="off"] .studio-markdown.is-streaming .md-block-streaming > h3:last-child::after {
+  animation: none !important;
+}
+
+/* Chat column width & optional canvas backdrops */
+.studio-chat-column {
+  max-width: var(--studio-chat-max-w, 800px);
+}
+
+/* High-refresh-rate (120Hz/280Hz) virtualized chat scroller & row containment:
+   - overflow-anchor: none lets @tanstack/react-virtual own upward scroll anchoring
+     without fighting Chromium's native anchor adjustments.
+   - will-change: scroll-position promotes the scroller to a dedicated GPU compositor layer.
+   - contain: layout style isolates each virtualized message row so streaming into the
+     latest message never invalidates layout of sibling messages. */
+.studio-virtual-scroller {
+  overflow-anchor: none;
+  will-change: scroll-position;
+  contain: layout style;
+}
+
+.studio-virtual-row {
+  contain: layout style;
+}
+
+.studio-chat-messages > * + * {
+  margin-top: var(--studio-msg-gap, 1.5rem);
+}
+
+/* "aurora" is kept as a stored value; it renders as a faint top light. */
+[data-bg-style="aurora"] .studio-chat-canvas {
+  background-image: radial-gradient(70% 38% at 50% -8%, rgba(var(--accent-rgb), 0.05) 0%, transparent 70%);
+}
+
+[data-bg-style="dot-grid"] .studio-chat-canvas {
+  background-image: radial-gradient(rgba(var(--accent-rgb), 0.09) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Shared micro-patterns */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+.title-tight {
+  letter-spacing: -0.015em;
+}
+/* Keyboard shortcut cap */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border-medium);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  line-height: 1;
+}
+
+/* Prose: editorial rhythm for assistant output */
+.studio-markdown {
+  font-size: var(--studio-font-size, 0.9375rem);
+  line-height: 1.7;
+  color: var(--text-prose);
+  letter-spacing: -0.003em;
+  word-break: break-word;
+}
+.studio-markdown .md-block + .md-block {
+  margin-top: 0.75rem;
+}
+.studio-markdown .md-block > *:first-child {
+  margin-top: 0;
+}
+.studio-markdown .md-block > *:last-child {
+  margin-bottom: 0;
+}
+.studio-markdown > *:first-child {
+  margin-top: 0;
+}
+.studio-markdown > *:last-child {
+  margin-bottom: 0;
+}
+.studio-markdown.is-streaming .md-block-streaming > p:last-child::after,
+.studio-markdown.is-streaming .md-block-streaming > ul:last-child > li:last-child::after,
+.studio-markdown.is-streaming .md-block-streaming > ol:last-child > li:last-child::after,
+.studio-markdown.is-streaming .md-block-streaming > h1:last-child::after,
+.studio-markdown.is-streaming .md-block-streaming > h2:last-child::after,
+.studio-markdown.is-streaming .md-block-streaming > h3:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--accent-bright);
+  animation: caretPulse 950ms ease-in-out infinite;
+}
+.studio-markdown p {
+  margin: 0.65rem 0;
+}
+.studio-markdown h1,
+.studio-markdown h2,
+.studio-markdown h3,
+.studio-markdown h4 {
+  color: var(--text-primary);
+  font-weight: 600;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+.studio-markdown h1 {
+  font-size: 1.3em;
+}
+.studio-markdown h2 {
+  font-size: 1.14em;
+}
+.studio-markdown h3 {
+  font-size: 1em;
+}
+.studio-markdown h4 {
+  font-size: 0.93em;
+  color: var(--text-secondary);
+}
+.studio-markdown ul,
+.studio-markdown ol {
+  margin: 0.55rem 0;
+  padding-left: 1.35rem;
+}
+.studio-markdown ul {
+  list-style-type: disc;
+}
+.studio-markdown ol {
+  list-style-type: decimal;
+}
+.studio-markdown li {
+  margin: 0.25rem 0;
+  padding-left: 0.15rem;
+}
+.studio-markdown li::marker {
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.studio-markdown strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.studio-markdown a {
+  color: var(--accent-bright);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgba(var(--accent-rgb), 0.35);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 120ms ease;
+}
+.studio-markdown a:hover {
+  text-decoration-color: rgba(var(--accent-rgb), 0.9);
+}
+.studio-markdown blockquote {
+  border-left: 1px solid var(--border-strong);
+  padding: 0.1rem 0 0.1rem 0.95rem;
+  margin: 0.75rem 0;
+  color: var(--text-secondary);
+}
+.studio-markdown code:not(pre code) {
+  background: var(--inline-code-bg);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  padding: 0.08rem 0.34rem;
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+.studio-markdown pre {
+  margin: 0.8rem 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--code-bg) !important;
+}
+.studio-markdown pre code {
+  display: block;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  font-size: 0.84em;
+  line-height: 1.6;
+  background: transparent !important;
+}
+.studio-markdown table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  margin: 0.8rem 0;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+.studio-markdown th,
+.studio-markdown td {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.45rem 0.9rem 0.45rem 0;
+  text-align: left;
+  vertical-align: top;
+}
+.studio-markdown th {
+  border-bottom-color: var(--border-strong);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.studio-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1.25rem 0;
+}
+
+/* Syntax highlighting — greyscale by weight and value, colour only for diffs */
+.hljs {
+  color: var(--text-prose);
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta,
+.hljs-doctag {
+  color: var(--text-subtle);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-name,
+.hljs-tag,
+.hljs-section {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-template-variable,
+.hljs-subst {
+  color: var(--text-secondary);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-type,
+.hljs-params,
+.hljs-variable,
+.hljs-attr,
+.hljs-attribute,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-property {
+  color: #d4d4d8;
+}
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.function_ {
+  color: #ffffff;
+}
+.hljs-punctuation,
+.hljs-operator {
+  color: var(--text-muted);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+.hljs-addition {
+  color: var(--ok);
+  background: rgba(52, 211, 153, 0.08);
+}
+.hljs-deletion {
+  color: var(--err);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+/* Icons: one consistent 1.5px stroke */
+svg.lucide {
+  stroke-width: 1.5;
+}
